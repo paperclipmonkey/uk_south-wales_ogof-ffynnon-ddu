@@ -1,0 +1,52 @@
+name: Build the site
+
+# Every push to main builds the site (the landing page, the 3D view and
+# route planner, the data) and publishes it to GitHub Pages. Pull requests
+# get the same build, attached to the run as an artifact to look at, but
+# not published.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Plain Python, no packages. The LiDAR is already in lidar/, so the
+      # build fetches nothing; Chrome (on the runner) takes the preview still.
+      - name: Build the site
+        run: |
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          python3 -m tools.site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

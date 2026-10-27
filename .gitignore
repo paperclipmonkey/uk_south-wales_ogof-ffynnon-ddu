@@ -1,0 +1,4 @@
+.DS_Store
+__pycache__/
+# the built site (python3 -m tools.site); GitHub Actions builds and publishes it
+/site/
