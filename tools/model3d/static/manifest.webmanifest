@@ -1,7 +1,7 @@
 {
-  "name": "Ogof Draenen in 3D",
-  "short_name": "Draenen",
-  "description": "Ogof Draenen in 3D beneath the ground, with turn-by-turn routes through the cave. Works offline.",
+  "name": "Ogof Ffynnon Ddu in 3D",
+  "short_name": "OFD",
+  "description": "Ogof Ffynnon Ddu in 3D beneath the ground, with turn-by-turn routes through the cave. Works offline.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

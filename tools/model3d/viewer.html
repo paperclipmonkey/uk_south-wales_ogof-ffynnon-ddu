@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Ogof Draenen in 3D</title>
-<meta name="description" content="Ogof Draenen, Pwll Du, Blaenavon: the OUCC survey in 3D beneath the LiDAR ground surface and satellite imagery.">
+<title>Ogof Ffynnon Ddu in 3D</title>
+<meta name="description" content="Ogof Ffynnon Ddu, Penwyllt: the SWCC centreline survey in 3D beneath the LiDAR ground surface and satellite imagery.">
 <meta name="theme-color" content="#05070c">
 <!--
   The 3D view, made by tools/model3d from the survey (do not edit the
@@ -280,13 +280,13 @@
 </script>
 </head>
 <body>
-<canvas id="view" tabindex="0" aria-label="3D view of Ogof Draenen beneath the ground surface. Drag to orbit, scroll or pinch to zoom."></canvas>
+<canvas id="view" tabindex="0" aria-label="3D view of Ogof Ffynnon Ddu beneath the ground surface. Drag to orbit, scroll or pinch to zoom."></canvas>
 <div id="labels"></div>
 
 <div id="title" class="glass">
   <a class="back" href="../">&larr; About</a>
-  <h1><span id="t-name">Ogof Draenen</span></h1>
-  <p id="t-sub">Pwll Du, Blaenavon &middot; the survey beneath the ground</p>
+  <h1><span id="t-name">Ogof Ffynnon Ddu</span></h1>
+  <p id="t-sub">Penwyllt &middot; the survey beneath the ground</p>
   <div class="chips" id="chips"></div>
   <button id="r-open" class="chip rbtn" title="Find the way between two places in the cave">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/></svg>
@@ -357,13 +357,13 @@
 </button>
 
 <div id="credits">
-  Survey: <a href="https://www.oucc.org.uk/surveys/surveys%20and%20data%20-%20draenen/survex/draenen_survex_data.htm">Ogof Draenen survey data</a>, Oxford University Cave Club and the Draenen surveyors &middot;
+  Survey: <a href="http://www.clipstone1.plus.com/survey3D.htm">OFD centreline survey</a>, &copy; South Wales Caving Club &middot;
   Ground: Welsh Government LiDAR 2020&ndash;22 DTM, &copy; Welsh Government, <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">OGL&nbsp;v3</a> &middot;
   Imagery: <span id="img-credit">&copy; Esri, Maxar, Earthstar Geographics and the GIS User Community</span>
 </div>
 
 <div id="loading"><div class="inner">
-  <div class="name">Ogof Draenen</div>
+  <div class="name">Ogof Ffynnon Ddu</div>
   <div class="what" id="load-what">Loading the survey&hellip;</div>
   <div class="track"><div class="fill" id="load-fill"></div></div>
   <div class="err" id="load-err"></div>
@@ -750,10 +750,10 @@ const sideMat = new THREE.ShaderMaterial({
   surface.push(grid);
 }
 
-// -- the entrance: its name just above the ground --------------------------------------
-const ent = S.names.find(n => n.entrance);
-if (ent) {
+// -- the entrances: their names just above the ground ----------------------------------
+for (const ent of S.names.filter(n => n.entrance)) {
   const top = hAt(Math.round((ent.p[0] - T.x0) / T.step - 0.5), Math.round((T.y0 - ent.p[1]) / T.step - 0.5));
+  ent.at = ent.p;
   ent.p = [ent.p[0], ent.p[1], top + 4];
 }
 
@@ -883,7 +883,7 @@ if (!STILL && document.createElement('a').relList.supports?.('ar')) {
   let made = null, busy = false;
   const link = document.createElement('a');
   link.rel = 'ar';
-  link.download = 'Ogof-Draenen.usdz';   // Safari needs a name to know it's a USDZ
+  link.download = 'Ogof-Ffynnon-Ddu.usdz';   // Safari needs a name to know it's a USDZ
   link.appendChild(document.createElement('img'));   // and an image for it to be an AR link
 
   const SIZE = 2, LIFT = 0.7;   // metres across, and from the floor to the lowest point
@@ -1272,10 +1272,15 @@ for (let k = 0; k < G.edges.length; k += 2) {
 }
 const passageOf = i => G.passage[i] >= 0 ? G.passages[G.passage[i]] : null;
 const nearestNode = p => { let best = 0, bd = Infinity; for (let i = 0; i < GN; i++) { const d = dist3(p, gp(i)); if (d < bd) { bd = d; best = i; } } return best; };
-const PLACES = S.names.map(n => ({ name: n.t, node: nearestNode(n.p) }))
-  .sort((a, b) => (b.name === 'Entrance') - (a.name === 'Entrance') || a.name.localeCompare(b.name));
+// every name is a place to go, except entrances that don't join the surveyed cave;
+// the entrances first, in the order the scene has them
+const ENTS = S.names.filter(n => n.entrance && !n.apart).map(n => n.t);
+const PLACES = S.names.filter(n => !n.apart).map(n => ({ name: n.t, node: nearestNode(n.at || n.p) }))
+  .sort((a, b) => ((ENTS.indexOf(a.name) + 1 || 99) - (ENTS.indexOf(b.name) + 1 || 99)) || a.name.localeCompare(b.name));
 
-function shortest(a, b) {
+// routes don't dive: they go through a sump only if there's no other way
+const WET = new Uint8Array(GN); for (const i of G.wet || []) WET[i] = 1;
+function shortest(a, b, dive = false) {
   const dist = new Float64Array(GN).fill(Infinity), prev = new Int32Array(GN).fill(-1), heap = [[0, a]];
   const push = x => { heap.push(x); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
   const pop = () => {
@@ -1291,9 +1296,9 @@ function shortest(a, b) {
     const [d, u] = pop();
     if (d > dist[u]) continue;
     if (u === b) break;
-    for (const [v, c] of adj[u]) if (d + c < dist[v]) { dist[v] = d + c; prev[v] = u; push([d + c, v]); }
+    for (const [v, c] of adj[u]) if ((dive || !(WET[u] && WET[v])) && d + c < dist[v]) { dist[v] = d + c; prev[v] = u; push([d + c, v]); }
   }
-  if (!isFinite(dist[b])) return null;
+  if (!isFinite(dist[b])) return dive ? null : shortest(a, b, true);
   const path = [];
   for (let u = b; u !== -1; u = prev[u]) path.push(u);
   return path.reverse();
@@ -1859,7 +1864,7 @@ function showRoute(from, to, step = 0) {
   $('route').hidden = false; document.body.classList.add('routing');
   openRoute(from, to, step);
 }
-$('r-open').onclick = () => $('route').hidden ? showRoute(routeFrom || 'Entrance', routeTo || 'Big Country') : closeRoute();
+$('r-open').onclick = () => $('route').hidden ? showRoute(routeFrom || ENTS[0], routeTo || ENTS[1]) : closeRoute();
 $('r-close').onclick = closeRoute;
 // On a phone the route panel is a sheet at the bottom with three heights:
 // peek (the step and its buttons), half (the pickers, profile and the steps
@@ -2090,7 +2095,7 @@ function printProfile() {
 function buildPrint() {
   if (!route) { $('print').innerHTML = ''; return; }
   const st = route.stats(), names = [...new Set(route.passages().map(([, t]) => t))];
-  let h = `<h1>Ogof Draenen: ${escHtml(routeFrom)} to ${escHtml(routeTo)}</h1>`;
+  let h = `<h1>Ogof Ffynnon Ddu: ${escHtml(routeFrom)} to ${escHtml(routeTo)}</h1>`;
   h += `<p class="sub">Printed ${new Date().toLocaleDateString()}.</p>`;
   h += `<div class="nums"><span><b>${fmtM(st.length)}</b></span><span>up <b>${Math.round(st.up)} m</b>, down <b>${Math.round(st.down)} m</b></span><span>${Math.round(st.low)}&ndash;${Math.round(st.high)} m</span><span><b>${steps.count}</b> steps</span></div>`;
   h += `<div class="maps">${printPlan()}${printProfile()}</div>`;
@@ -2105,7 +2110,7 @@ function buildPrint() {
       `<div class="t">${escHtml(s.text)}</div>` +
       `<div class="m">${G.stn[route.nodes[s.i]] ? `stn ${escHtml(G.stn[route.nodes[s.i]])}` : ''}</div></div></div>`;
   });
-  h += `</div><p class="credits">Survey: Ogof Draenen survey data, Oxford University Cave Club and the Draenen surveyors (2003). Directions worked out from the survey's centreline, so a guide to the shape of the way, not a description of the passage.</p>`;
+  h += `</div><p class="credits">Survey: OFD centreline survey, &copy; South Wales Caving Club. Directions worked out from the survey's centreline, so a guide to the shape of the way, not a description of the passage.</p>`;
   $('print').innerHTML = h;
 }
 addEventListener('beforeprint', buildPrint);

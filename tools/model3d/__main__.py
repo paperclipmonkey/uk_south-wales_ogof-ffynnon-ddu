@@ -1,9 +1,9 @@
-"""The 3D view: Ogof Draenen in 3D beneath the ground surface.
+"""The 3D view: Ogof Ffynnon Ddu in 3D beneath the ground surface.
 
     python3 -m tools.model3d      # writes site/3d/ (index.html, scene.json, terrain.bin, ...)
 
-Reads the centreline and stations from data/OD2.3d (OUCC's processed
-survey of the whole cave) and passage names from data/names.json. The
+Reads the centreline and stations from data/OFDCPT.3d (SWCC's processed
+centreline of the whole cave) and names from data/names.json. The
 centreline also goes in as a graph, which the page finds routes through. The
 ground is the Welsh Government's 1 m LiDAR terrain model (2020-22),
 fetched once tile by tile and kept, averaged, in lidar/. The satellite
@@ -32,18 +32,17 @@ import zlib
 from tools.model3d.formats import read_3d, read_tiff
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SURVEY = 'data/OD2.3d'
+SURVEY = 'data/OFDCPT.3d'
 NAMES = 'data/names.json'
-ENTRANCE = 'entrance.0'     # the fixed point at the entrance
-# OD2.3d is in the SO 100 km square of the National Grid: add these to
-# get full grid references.
-SO = (300000, 200000)
+# OFDCPT.3d has full National Grid coordinates
+SO = (0, 0)
+SNAP = 15         # metres: an entrance further than this from the surveyed cave can't be routed to
 # The Welsh Government's LiDAR tile catalogue: 1 km tiles, each with a link
 # to its 1 m DTM as a GeoTIFF.
 WFS = ('https://datamap.gov.wales/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature'
        '&typeNames=geonode:welsh_government_lidar_tile_catalogue_2020_2023&outputFormat=application/json'
        '&bbox={e0},{n0},{e1},{n1},EPSG:27700')
-UA = 'caves-wales-draenen 3D view'
+UA = 'caves-wales-ofd 3D view'
 MARGIN = 250      # metres of ground around the cave
 STEP = 4          # metres between terrain samples in the model (a multiple of the 1 m LiDAR)
 TILE = 1000       # the LiDAR tiles are 1 km squares
@@ -177,30 +176,78 @@ def fit_affine(pairs):
 
 # -- the scene ------------------------------------------------------------------------
 
-def passage_names():
-    """{top-level survey: passage name} from data/names.json."""
-    return {k: v for k, v in json.load(open(NAMES, encoding='utf-8')).items() if not k.startswith('_')}
+def grid_ref(e, n):
+    """A National Grid reference with its letters, to the metre: SN 86357 15878."""
+    e1, n1 = int(e // 100000), int(n // 100000)
+    l1 = (19 - n1) - (19 - n1) % 5 + (e1 + 10) // 5
+    l2 = (19 - n1) * 5 % 25 + e1 % 5
+    letter = lambda i: chr(ord('A') + i + (i > 7))      # no I
+    e, n = round(e), round(n)
+    return f'{letter(l1)}{letter(l2)} {e % 100000:05d} {n % 100000:05d}'
 
 
-def place_names(stations, names):
+def main_part(g, dry=False):
+    """The nodes of the largest connected part of the graph (dry: without
+    going through a sump)."""
+    n = len(g['stn'])
+    adj = [[] for _ in range(n)]
+    e, wet = g['edges'], set(g.get('wet', ()))
+    for k in range(0, len(e), 2):
+        if dry and e[k] in wet and e[k + 1] in wet:
+            continue
+        adj[e[k]].append(e[k + 1])
+        adj[e[k + 1]].append(e[k])
+    seen, best = [False] * n, []
+    for s in range(n):
+        if seen[s]:
+            continue
+        part, todo, seen[s] = [], [s], True
+        while todo:
+            i = todo.pop()
+            part.append(i)
+            for j in adj[i]:
+                if not seen[j]:
+                    seen[j] = True
+                    todo.append(j)
+        if len(part) > len(best):
+            best = part
+    return best
+
+def load_names():
+    """data/names.json: entrances by station, and passage names by survey
+    or by station code."""
+    return json.load(open(NAMES, encoding='utf-8'))
+
+
+def namer(names):
+    """station name -> passage name, or None: by its top-level survey, or
+    else by the pattern of its code."""
+    surveys = names.get('surveys', {})
+    codes = [(re.compile(k), v) for k, v in names.get('codes', {}).items()]
+
+    def name(n):
+        t = surveys.get(n.split('.')[0])
+        return t or next((v for r, v in codes if r.search(n)), None)
+    return name
+
+
+def place_names(stations, name):
     """One label per passage name, at the station nearest the middle of
-    all its surveys."""
+    all its stations."""
     by = {}
     for n, p, f in stations:
-        t = names.get(n.split('.')[0])
-        if t:
+        t = n and name(n)
+        if t and not f & 1:
             by.setdefault(t, []).append(p)
     out = []
     for t, ps in by.items():
         mx, my = sum(p[0] for p in ps) / len(ps), sum(p[1] for p in ps) / len(ps)
         p = min(ps, key=lambda p: math.hypot(p[0] - mx, p[1] - my))
         out.append((t, *p))
-    for k in set(names) - {n.split('.')[0] for n, p, f in stations}:
-        print(f'no survey {k!r} for the name {names[k]!r}', file=sys.stderr)
     return out
 
 
-def graph(legs, stations, names, rel):
+def graph(legs, stations, name, rel, sumps=()):
     """The centreline as a graph for the page's routes. Stations at the same
     place are one node (the old .3d file has no equates, only shared
     positions). Each node has a station name and, where its survey has
@@ -221,20 +268,22 @@ def graph(legs, stations, names, rel):
         if i != j:
             edges.add((min(i, j), max(i, j)))
     stn, passage, survey = [''] * len(index), [-1] * len(index), [-1] * len(index)
-    plist = sorted(set(names.values()))
-    slist = sorted({n.split('.')[0] for n, p, f in stations})
+    plist = sorted({t for n, p, f in stations if n and (t := name(n))})
+    slist = sorted({n.split('.')[0] for n, p, f in stations if '.' in n})
+    pidx, sidx = {t: i for i, t in enumerate(plist)}, {t: i for i, t in enumerate(slist)}
     for n, p, f in sorted(stations, key=lambda s: len(s[0])):
         i = index.get(key(p))
-        if i is None:
+        if i is None or not n:
             continue
         if not stn[i]:
             stn[i] = n
-            survey[i] = slist.index(n.split('.')[0])
-        t = names.get(n.split('.')[0])
+            survey[i] = sidx.get(n.split('.')[0], -1)
+        t = name(n)
         if t and passage[i] < 0:
-            passage[i] = plist.index(t)
+            passage[i] = pidx[t]
+    wet = sorted(i for i, n in enumerate(stn) if n.split('.')[0] in sumps)
     return {'pos': pos, 'edges': [v for e in sorted(edges) for v in e], 'stn': stn,
-            'passage': passage, 'passages': plist, 'survey': survey, 'surveys': slist}
+            'passage': passage, 'passages': plist, 'survey': survey, 'surveys': slist, 'wet': wet}
 
 
 def build(out_dir, chromium=None):
@@ -271,20 +320,51 @@ def build(out_dir, chromium=None):
         k = 'surface' if f & 1 else 'splays' if f & 4 else 'duplicates' if f & 2 else 'legs'
         kinds[k] += rel(a) + rel(b)
 
-    pnames = passage_names()
-    names = [{'t': t, 'p': rel((x, y, z))} for t, x, y, z in place_names(stations, pnames)]
-    ent = next((p for n, p, f in stations if n == ENTRANCE), None)
-    if ent:
-        names.insert(0, {'t': 'Entrance', 'p': rel(ent), 'entrance': True})
+    nm = load_names()
+    name = namer(nm)
+    g = graph(legs, stations, name, rel, set(nm.get('sumps', ())))
+    names = [{'t': t, 'p': rel((x, y, z))} for t, x, y, z in place_names(stations, name)]
+    # the sumps: each is a place at its dry end (where it meets the dry cave
+    # nearest its middle), and places only beyond a sump aren't places to go
+    gpos = lambda i: g['pos'][3 * i:3 * i + 3]
+    dry, wet = set(main_part(g, dry=True)), set(g['wet'])
+    edges = g['edges']
+    ends = {i for k in range(0, len(edges), 2) for i, j in ((edges[k], edges[k + 1]), (edges[k + 1], edges[k]))
+            if i in wet and j in dry and j not in wet}
+    for n in names:
+        i = min(range(len(g['stn'])), key=lambda i: math.dist(gpos(i), n['p']))
+        if i in wet and ends:
+            sv = g['stn'][i].split('.')[0]
+            near = [j for j in ends if g['stn'][j].split('.')[0] == sv] or list(ends)
+            n['p'] = gpos(min(near, key=lambda j: math.dist(gpos(j), n['p'])))
+        elif i not in dry:
+            n['apart'] = True
+    # the entrances, in the order in names.json; those that join the
+    # surveyed cave (in its largest connected part) can be routed to
+    where = {n: p for n, p, f in stations}
+    main = main_part(g)
+    ents = []
+    for k, t in nm.get('entrances', {}).items():
+        if k not in where:
+            print(f'no station {k!r} for the entrance {t!r}', file=sys.stderr)
+            continue
+        p = rel(where[k])
+        i = min(main, key=lambda i: math.dist(gpos(i), p))
+        e = {'t': t, 'p': p, 'entrance': True}
+        if math.dist(gpos(i), p) > SNAP:
+            e['apart'] = True
+        ents.append(e)
+    names = ents + names
+    ent = where[next(iter(nm['entrances']))]
 
     length = sum(math.dist(a, b) for a, b, f in legs if not f & 7)
     hs = [v / 100 for v in heights if v]
     scene = {
-        'title': 'Ogof Draenen',
-        'subtitle': 'Pwll Du, Blaenavon',
+        'title': 'Ogof Ffynnon Ddu',
+        'subtitle': 'Penwyllt, Upper Swansea Valley',
         'built': datetime.date.today().isoformat(),
         'origin': [ox + SO[0], oy + SO[1]],
-        'grid_ref': f'SO {round(ent[0]) if ent else ""} {round(ent[1]) if ent else ""}',
+        'grid_ref': grid_ref(ent[0] + SO[0], ent[1] + SO[1]),
         'stats': {'length': round(length), 'depth': round(max(zs) - min(zs)),
                   'top': r(max(zs)), 'bottom': r(min(zs))},
         'terrain': {'file': 'terrain.bin', 'w': tw, 'h': th, 'step': STEP,
@@ -292,7 +372,7 @@ def build(out_dir, chromium=None):
         'merc': merc,
         'walls': {'pos': [], 'idx': []},
         'names': names,
-        'graph': graph(legs, stations, pnames, rel),
+        'graph': g,
         **kinds,
     }
     os.makedirs(out_dir, exist_ok=True)

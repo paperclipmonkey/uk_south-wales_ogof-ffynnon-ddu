@@ -6,10 +6,10 @@
 site/index.html  the landing page: what it is, ready-made routes, using it
                  underground, the data and the credits
 site/3d/         the 3D view and route planner (tools/model3d)
-site/data/       OUCC's survey data, as downloaded
+site/data/       SWCC's survey data, as downloaded
 
-GitHub Actions builds it and publishes it to GitHub Pages
-(.github/workflows/pages.yml). Plain Python, no packages.
+A local demo: SWCC's survey isn't to be published without their
+permission. Plain Python, no packages.
 """
 import datetime
 import heapq
@@ -23,28 +23,28 @@ import sys
 from tools.model3d.__main__ import build as build_3d
 
 OUT = 'site'
-REPO = 'https://github.com/paperclipmonkey/ogof-draenen-route-planner'
-OUCC = 'https://www.oucc.org.uk/surveys/surveys%20and%20data%20-%20draenen/survex/draenen_survex_data.htm'
+SWCC = 'http://www.clipstone1.plus.com/survey3D.htm'
 DATA = [
-    ('OD2.3d', 'The whole cave, processed by Survex', 'Survex 3D file, the survey as OUCC processed it on 20 November 2003. Open it in Aven. The 3D view and the routes are made from it.'),
-    ('Grade2.zip', 'The survey data', "OUCC's Grade 2 Survex data (.svx) for the cave, as published. It can't be processed on its own: the top-level file includes some files that aren't in it."),
+    ('OFDCPT.3d', 'The whole cave, processed by Survex', "Survex 3D file: SWCC's centreline survey of the cave, with sump and date information, as downloaded. Open it in Aven. The 3D view and the routes are made from it."),
 ]
-# ready-made routes on the landing page, from the entrance
-ROUTES = ['Big Country', 'Life on Mars', 'Waterfall Series', 'Gilwern Passage', 'Megadrive', 'The Score',
-          'Luck of the Draw', 'Out of the Blue', 'Blood River', 'Crystal Maze', 'Indiana Highway', 'Gone in the Years']
+# ready-made routes on the landing page: the through trips, then from the entrances
+ROUTES = [('Top Entrance', 'Cwm Dwr Entrance'), ('Top Entrance', 'OFD I Entrance'), ('Cwm Dwr Entrance', 'OFD I Entrance'),
+          ('Top Entrance', 'OFD III Aven'), ('Top Entrance', 'Crystal Canal'), ('OFD I Entrance', 'OFD I Sumps'), ('OFD I Entrance', 'Sump 4')]
 
 
 def routes(scene):
-    """The ready-made routes: (to, length, up, down, passages)."""
+    """The ready-made routes: (from, to, length, up, down, passages)."""
     g = scene['graph']
     pos = [g['pos'][i:i + 3] for i in range(0, len(g['pos']), 3)]
-    adj = [[] for _ in pos]
+    adj, wet = [[] for _ in pos], set(g.get('wet', ()))
     for k in range(0, len(g['edges']), 2):
         a, b = g['edges'][k], g['edges'][k + 1]
+        if a in wet and b in wet:        # routes don't dive
+            continue
         d = math.dist(pos[a], pos[b])
         adj[a].append((b, d))
         adj[b].append((a, d))
-    node = {n['t']: min(range(len(pos)), key=lambda i: math.dist(pos[i], n['p'])) for n in scene['names']}
+    node = {n['t']: min(range(len(pos)), key=lambda i: math.dist(pos[i], n['p'])) for n in scene['names'] if not n.get('apart')}
 
     def path(a, b):
         dist, prev, q = {a: 0}, {}, [(0, a)]
@@ -64,11 +64,11 @@ def routes(scene):
         return out[::-1]
 
     res = []
-    for to in ROUTES:
-        if to not in node:
-            print(f'no place {to!r}', file=sys.stderr)
+    for fr, to in ROUTES:
+        if fr not in node or to not in node:
+            print(f'no place {fr!r} or {to!r}', file=sys.stderr)
             continue
-        p = path(node['Entrance'], node[to])
+        p = path(node[fr], node[to])
         zs = [pos[i][2] for i in p]
         length = sum(math.dist(pos[a], pos[b]) for a, b in zip(p, p[1:]))
         passages = []
@@ -76,7 +76,7 @@ def routes(scene):
             t = g['passages'][g['passage'][i]] if g['passage'][i] >= 0 else None
             if t and (not passages or passages[-1] != t):
                 passages.append(t)
-        res.append((to, length, sum(max(0, b - a) for a, b in zip(zs, zs[1:])),
+        res.append((fr, to, length, sum(max(0, b - a) for a, b in zip(zs, zs[1:])),
                     sum(max(0, a - b) for a, b in zip(zs, zs[1:])), list(dict.fromkeys(passages))))
     return res
 
@@ -84,26 +84,26 @@ def routes(scene):
 def page(scene, rts, preview):
     e = html.escape
     st = scene['stats']
-    link = lambda to: '3d/#from=Entrance&amp;to=' + to.replace(' ', '%20')
+    link = lambda fr, to: f"3d/#from={fr.replace(' ', '%20')}&amp;to={to.replace(' ', '%20')}"
     km = lambda m: f'{m / 1000:.1f} km' if m >= 1000 else f'{round(m)} m'
-    cards = '\n'.join(f'''  <a class="card route" href="{link(to)}">
-    <div class="body"><h3>Entrance &rarr; {e(to)}</h3>
+    cards = '\n'.join(f'''  <a class="card route" href="{link(fr, to)}">
+    <div class="body"><h3>{e(fr)} &rarr; {e(to)}</h3>
     <p class="nums"><b>{km(L)}</b> &middot; up {round(up)} m, down {round(dn)} m</p>
-    <p>{'&hellip; ' if len(ps) > 5 else 'Through '}{e(', '.join(ps[:-1][-4:]))}</p></div>
-  </a>''' for to, L, up, dn, ps in rts)
+    <p>{'Through ' + e(', '.join(p for p in ps if p not in (fr, to))) if any(p not in (fr, to) for p in ps) else '&nbsp;'}</p></div>
+  </a>''' for fr, to, L, up, dn, ps in rts)
     sizes = {f: os.path.getsize(os.path.join('data', f)) for f, _, _ in DATA}
     data_rows = '\n'.join(f'<tr><td><a href="data/{f}">{f}</a></td><td>{e(t)}</td><td>{e(d)}</td><td class="n">{sizes[f] / 1e3:.0f} kB</td></tr>'
                           for f, t, d in DATA)
-    hero = (f'<a class="hero" href="3d/"><img src="3d/preview.png" alt="Ogof Draenen in 3D beneath the ground surface"></a>'
+    hero = (f'<a class="hero" href="3d/"><img src="3d/preview.png" alt="Ogof Ffynnon Ddu in 3D beneath the ground surface"></a>'
             if preview else '')
     return f'''<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ogof Draenen route planner</title>
-<meta name="description" content="Ogof Draenen, Pwll Du, Blaenavon: the OUCC survey in 3D beneath the ground, with turn-by-turn routes through the cave that work offline underground.">
-<meta property="og:title" content="Ogof Draenen route planner">
+<title>Ogof Ffynnon Ddu route planner</title>
+<meta name="description" content="Ogof Ffynnon Ddu, Penwyllt: the SWCC centreline survey in 3D beneath the ground, with turn-by-turn routes through the cave that work offline underground.">
+<meta property="og:title" content="Ogof Ffynnon Ddu route planner">
 <meta property="og:description" content="The survey in 3D beneath the ground, with turn-by-turn routes through the cave.">
 {'<meta property="og:image" content="3d/preview.png">' if preview else ''}
 <link rel="icon" href="3d/icon-192.png">
@@ -156,21 +156,21 @@ def page(scene, rts, preview):
 <body>
 <div class="wrap">
 <header>
-  <h1>Ogof Draenen</h1>
-  <p class="sub">Pwll Du, Blaenavon, South Wales &middot; the survey in 3D beneath the ground, with turn-by-turn routes through the cave</p>
+  <h1>Ogof Ffynnon Ddu</h1>
+  <p class="sub">Penwyllt, Upper Swansea Valley &middot; the survey in 3D beneath the ground, with turn-by-turn routes through the cave</p>
 </header>
 <dl class="meta">
   <div><dt>Surveyed</dt><dd>{km(st['length'])}</dd></div>
   <div><dt>Vertical range</dt><dd>{st['depth']} m</dd></div>
-  <div><dt>Entrance</dt><dd>{e(scene['grid_ref'])}</dd></div>
-  <div><dt>Survey data</dt><dd>OUCC, 2003</dd></div>
+  <div><dt>Top Entrance</dt><dd>{e(scene['grid_ref'])}</dd></div>
+  <div><dt>Survey data</dt><dd>SWCC</dd></div>
   <div><dt>Built</dt><dd>{e(scene['built'])}</dd></div>
 </dl>
 
 {hero}
 <a class="open" href="3d/">Open the 3D view and route planner &rarr;</a>
 
-<h2>Routes from the entrance</h2>
+<h2>Through trips and routes from the entrances</h2>
 <div class="grid">
 {cards}
 </div>
@@ -185,23 +185,23 @@ def page(scene, rts, preview):
   <div><h3>On paper</h3><p>Print the route as a card: a plan with the steps numbered, the profile, and every junction with its directions. Take it with you.</p></div>
   <div><h3>In 3D</h3><p>The cave beneath the Welsh Government's LiDAR ground and satellite imagery. Scroll on through the passages, double-click to look somewhere, drag the compass to turn and tilt.</p></div>
 </div>
-<p class="warn">The directions are worked out from the survey's centreline, a coarse 2003 survey with long legs and none of the cave found since, so treat them as a guide to the shape of the way, not a description of the passage. Never depend on a phone underground.</p>
+<p class="warn">The directions are worked out from the survey's centreline, with SWCC's station codes but few passage names, so treat them as a guide to the shape of the way, not a description of the passage. Never depend on a phone underground.</p>
 
 <h2>The data</h2>
 <table>
 <tr><th>File</th><th>What</th><th></th><th>Size</th></tr>
 {data_rows}
 </table>
-<p class="sub" style="margin-top:12px">From the <a href="{OUCC}">Oxford University Cave Club's Ogof Draenen survey data</a>, freely downloadable on condition that the source is acknowledged. The code that makes this site is on <a href="{REPO}">GitHub</a>.</p>
+<p class="sub" style="margin-top:12px">From <a href="{SWCC}">South Wales Caving Club's OFD Survex page</a>. A local demo: SWCC's survey is their copyright, so ask them before publishing anything made from it.</p>
 
 <h2>Credits</h2>
 <ul class="credits">
-  <li><b>Survey:</b> Ogof Draenen survey data, Oxford University Cave Club and the many clubs and cavers who surveyed the cave (named in the survey files), <a href="{OUCC}">oucc.org.uk</a>.</li>
+  <li><b>Survey:</b> Ogof Ffynnon Ddu centreline survey, &copy; South Wales Caving Club and the cavers who surveyed the cave, <a href="{SWCC}">clipstone1.plus.com</a>.</li>
   <li><b>Ground:</b> Welsh Government LiDAR 2020&ndash;22, &copy; Welsh Government, <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">Open Government Licence v3</a>.</li>
   <li><b>Imagery:</b> &copy; Esri, Maxar, Earthstar Geographics and the GIS User Community.</li>
   <li><b>Software:</b> <a href="https://threejs.org/">three.js</a> (MIT) and the <a href="https://rsms.me/inter/">Inter</a> font (SIL Open Font Licence). The 3D view started as the one made for the <a href="https://github.com/CaveSurveying/uk_mendips_swildons-hole">Swildons Hole survey</a>.</li>
 </ul>
-<footer>Built {e(scene['built'])} from <a href="{REPO}">{REPO.split('github.com/')[1]}</a>.</footer>
+<footer>Built {e(scene['built'])}. A demo of the <a href="https://github.com/paperclipmonkey/ogof-draenen-route-planner">Ogof Draenen route planner</a> on another cave.</footer>
 </div>
 </body>
 </html>

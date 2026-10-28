@@ -4,8 +4,8 @@
 // version, which replaces the saved copy the next time the page is opened.
 const VERSION = '__VERSION__';
 const FILES = __FILES__;
-const APP = `draenen-${VERSION}`;
-const TILES = 'draenen-tiles';      // satellite imagery, kept as it's seen
+const APP = `ofd-${VERSION}`;
+const TILES = 'ofd-tiles';      // satellite imagery, kept as it's seen
 
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
@@ -17,7 +17,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k.startsWith('draenen-') && ![APP, TILES].includes(k)) await caches.delete(k);
+    for (const k of await caches.keys()) if (k.startsWith('ofd-') && ![APP, TILES].includes(k)) await caches.delete(k);
     await self.clients.claim();
   })());
 });
