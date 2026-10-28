@@ -8,8 +8,9 @@ site/index.html  the landing page: what it is, ready-made routes, using it
 site/3d/         the 3D view and route planner (tools/model3d)
 site/data/       SWCC's survey data, as downloaded
 
-A local demo: SWCC's survey isn't to be published without their
-permission. Plain Python, no packages.
+SWCC's survey is used with their permission, credited to them with a link
+back to their page. GitHub Actions builds the site and publishes it to
+GitHub Pages (.github/workflows/pages.yml). Plain Python, no packages.
 """
 import datetime
 import heapq
@@ -24,6 +25,7 @@ from tools.model3d.__main__ import build as build_3d
 
 OUT = 'site'
 SWCC = 'http://www.clipstone1.plus.com/survey3D.htm'
+REPO = 'https://github.com/paperclipmonkey/uk_south-wales_ogof-ffynnon-ddu'
 DATA = [
     ('OFDCPT.3d', 'The whole cave, processed by Survex', "Survex 3D file: SWCC's centreline survey of the cave, with sump and date information, as downloaded. Open it in Aven. The 3D view and the routes are made from it."),
 ]
@@ -128,6 +130,9 @@ def page(scene, rts, preview):
   .open {{ display:inline-block; margin:18px 0 0; padding:12px 20px; border-radius:10px; background:var(--accent); color:#fff;
     font-weight:600; text-decoration:none; }}
   .open:hover {{ filter:brightness(1.1); }}
+  .open.alt {{ background:transparent; color:var(--accent); border:1px solid var(--accent); margin-left:10px; }}
+  .open.alt span {{ color:var(--muted); font-weight:400; }}
+  @media (max-width:640px) {{ .open.alt {{ margin-left:0; }} }}
   h2 {{ font-size:12px; letter-spacing:.11em; text-transform:uppercase; color:var(--muted); font-weight:600; margin:48px 0 16px; }}
   .grid {{ display:grid; gap:18px; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); }}
   .card {{ border:1px solid var(--line); border-radius:10px; background:var(--card); display:block; color:inherit; text-decoration:none;
@@ -169,6 +174,7 @@ def page(scene, rts, preview):
 
 {hero}
 <a class="open" href="3d/">Open the 3D view and route planner &rarr;</a>
+<a class="open alt" href="data/OFDCPT.3d" download>The survey <span>.3d for Aven, {sizes['OFDCPT.3d'] / 1e3:.0f} kB</span></a>
 
 <h2>Through trips and routes from the entrances</h2>
 <div class="grid">
@@ -192,16 +198,16 @@ def page(scene, rts, preview):
 <tr><th>File</th><th>What</th><th></th><th>Size</th></tr>
 {data_rows}
 </table>
-<p class="sub" style="margin-top:12px">From <a href="{SWCC}">South Wales Caving Club's OFD Survex page</a>. A local demo: SWCC's survey is their copyright, so ask them before publishing anything made from it.</p>
+<p class="sub" style="margin-top:12px">From <a href="{SWCC}">South Wales Caving Club's OFD Survex page</a>, used with their permission. The survey is SWCC's copyright; the code that makes this site is on <a href="{REPO}">GitHub</a>.</p>
 
 <h2>Credits</h2>
 <ul class="credits">
-  <li><b>Survey:</b> Ogof Ffynnon Ddu centreline survey, &copy; South Wales Caving Club and the cavers who surveyed the cave, <a href="{SWCC}">clipstone1.plus.com</a>.</li>
+  <li><b>Survey:</b> Ogof Ffynnon Ddu centreline survey, &copy; South Wales Caving Club and the cavers who surveyed the cave, used with permission, <a href="{SWCC}">clipstone1.plus.com</a>.</li>
   <li><b>Ground:</b> Welsh Government LiDAR 2020&ndash;22, &copy; Welsh Government, <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">Open Government Licence v3</a>.</li>
   <li><b>Imagery:</b> &copy; Esri, Maxar, Earthstar Geographics and the GIS User Community.</li>
   <li><b>Software:</b> <a href="https://threejs.org/">three.js</a> (MIT) and the <a href="https://rsms.me/inter/">Inter</a> font (SIL Open Font Licence). The 3D view started as the one made for the <a href="https://github.com/CaveSurveying/uk_mendips_swildons-hole">Swildons Hole survey</a>.</li>
 </ul>
-<footer>Built {e(scene['built'])}. A demo of the <a href="https://github.com/paperclipmonkey/ogof-draenen-route-planner">Ogof Draenen route planner</a> on another cave.</footer>
+<footer>Built {e(scene['built'])} from <a href="{REPO}">{REPO.split('github.com/')[1]}</a>.</footer>
 </div>
 </body>
 </html>

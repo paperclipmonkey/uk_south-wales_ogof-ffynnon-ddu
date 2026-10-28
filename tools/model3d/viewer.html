@@ -359,7 +359,8 @@
 <div id="credits">
   Survey: <a href="http://www.clipstone1.plus.com/survey3D.htm">OFD centreline survey</a>, &copy; South Wales Caving Club &middot;
   Ground: Welsh Government LiDAR 2020&ndash;22 DTM, &copy; Welsh Government, <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">OGL&nbsp;v3</a> &middot;
-  Imagery: <span id="img-credit">&copy; Esri, Maxar, Earthstar Geographics and the GIS User Community</span>
+  Imagery: <span id="img-credit">&copy; Esri, Maxar, Earthstar Geographics and the GIS User Community</span> &middot;
+  Download: <a href="../data/OFDCPT.3d" download>the survey (.3d)</a>
 </div>
 
 <div id="loading"><div class="inner">
@@ -427,6 +428,13 @@ $('chips').innerHTML = [
   `<span class="chip">${S.grid_ref}</span>`,
   `<span class="chip off" id="offline"></span>`,
 ].join('');
+// -- pinching -----------------------------------------------------------------------------
+// A pinch anywhere zooms the 3D view, never the page: on the panels over it
+// the browser would zoom the whole page instead (and iOS springs it back).
+// One finger still scrolls the panels.
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 && e.target !== canvas) e.preventDefault(); }, { passive: false });
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => e.preventDefault());
+
 // -- offline ------------------------------------------------------------------------------
 // The service worker keeps the page for use with no signal; the chip says
 // whether it has. It needs https or localhost (not a computer's address on
@@ -444,7 +452,14 @@ if ('serviceWorker' in navigator && isSecureContext && !STILL) {
   setOffline('saving');
   const check = async () => setOffline(navigator.serviceWorker.controller && await caches.match('terrain.bin', { ignoreSearch: true }) ? 'ready' : 'saving');
   navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(check).catch(() => setOffline('none'));
-  navigator.serviceWorker.addEventListener('controllerchange', check);
+  // a new version taking over from the one this page came from: load it
+  // (once), so a phone doesn't go on with the old one; the address keeps
+  // the route and the step
+  const had = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (had && !reloaded) { reloaded = true; location.reload(); } else check();
+  });
 } else setOffline('none');
 const zTop = Math.max(st.top, S.terrain.max), zBot = st.bottom;
 const alt01 = z => (z - zBot) / (st.top - zBot);
@@ -835,7 +850,12 @@ function viewFrom(az, el, dist = R0) {
   dist *= Math.max(1, Math.pow(1.3 / camera.aspect, 0.85));   // stand back on a tall, narrow screen
   return { pos: new THREE.Vector3(t.x + dist * Math.cos(el) * Math.sin(az), t.y + dist * Math.sin(el), t.z + dist * Math.cos(el) * Math.cos(az)), target: t };
 }
+// A fly is only ever a nudge: touching, clicking or scrolling the view
+// stops it where it is, whatever the gesture.
 let fly = null;
+for (const ev of ['pointerdown', 'wheel', 'touchstart'])
+  canvas.addEventListener(ev, () => { if (fly) { fly = null; idleSince = performance.now(); } }, { capture: true, passive: true });
+const flying = () => fly !== null;   // (for where a parameter named fly hides it)
 function flyTo(v, ms = 1600) {
   invalidate();
   fly = { p0: camera.position.clone(), t0: controls.target.clone(), p1: v.pos, t1: v.target, start: performance.now(), ms };
@@ -877,6 +897,20 @@ const home = () => viewFrom(Math.PI * 0.8, -0.12, R0 * 1.05);
 // and has no lines or vertex colours, so the walls get both faces, the
 // centreline becomes tubes, and the altitude colours come from a ramp
 // texture.
+//
+// With a route open, the model is the route, drawn as on screen: the cave
+// around it, cropped to the route and scaled to fill the model; the route
+// amber, with gold dashes running along it the way it goes (a loop Quick
+// Look plays over and over); the curtain hung from it, coloured by
+// altitude and fading downwards, with thin posts down it; the current
+// step's stretch in cyan and the ways not to take in red; the start, the
+// end and the current step ringed in white, the current step pulsing, with
+// a pin up to the surface to find it from above; and the names of the
+// start, the end and the passages on the way, standing above the route.
+// Quick Look sets a model down facing the viewer, so the model is
+// turned by the phone's compass heading to put its north to the north,
+// and a north arrow lies beside it to check by (and to turn it by, with
+// two fingers, if the compass was out).
 if (!STILL && document.createElement('a').relList.supports?.('ar')) {
   const btn = $('ar'), what = $('ar-what');
   btn.hidden = false;
@@ -885,22 +919,99 @@ if (!STILL && document.createElement('a').relList.supports?.('ar')) {
   link.rel = 'ar';
   link.download = 'Ogof-Ffynnon-Ddu.usdz';   // Safari needs a name to know it's a USDZ
   link.appendChild(document.createElement('img'));   // and an image for it to be an AR link
+  const label = () => document.body.classList.contains('routing') ? 'Route in AR' : 'View in AR';
+  new MutationObserver(() => { if (!busy) what.textContent = label(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
-  const SIZE = 2, LIFT = 0.7;   // metres across, and from the floor to the lowest point
+  const SIZE = 2, LIFT = 0.4;   // metres across, and from the base on the floor up to the lowest point
+  const FPS = 30, LOOP = 36;     // the route's animation: a loop of 1.2 s, played over and over
 
-  // The centreline as continuous tubes: the legs are joined into runs
-  // between junctions and ends, each run swept with rings that turn
-  // through the bends (mitred, so the tube keeps its width), and a ball
-  // at every junction and end. Built with the vertical scale applied, so
-  // the tubes stay round, and scaled back down in y by the mesh.
-  function centrelineTubes(mat, u) {
-    const L = S.legs, ex = world.scale.y, r = Math.max(W, HH) / 700, SIDES = 8;
+  // A tube along a run of { p, z } (p already stretched by the vertical
+  // scale): rings that turn through the bends (mitred, so the tube keeps
+  // its width), added to `out`.
+  function sweep(run, r, u, out, SIDES = 8) {
+    const n = run.length, { pos, nor, uv, idx } = out;
+    const t = new THREE.Vector3(), t0 = new THREE.Vector3(), t1 = new THREE.Vector3(), nrm = new THREE.Vector3(), bin = new THREE.Vector3();
+    const o = new THREE.Vector3(), v = new THREE.Vector3(), bend = new THREE.Vector3();
+    const q = new THREE.Quaternion(), prevT = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      const p = run[i].p;
+      t0.subVectors(p, run[Math.max(0, i - 1)].p).normalize();
+      t1.subVectors(run[Math.min(n - 1, i + 1)].p, p).normalize();
+      if (i === 0) t0.copy(t1);
+      if (i === n - 1) t1.copy(t0);
+      t.addVectors(t0, t1);
+      if (t.lengthSq() < 1e-6) t.copy(t1); else t.normalize();
+      if (i === 0) {
+        // any normal to start with, then carried along the run without twisting
+        nrm.crossVectors(t, Math.abs(t.y) < 0.9 ? THREE.Object3D.DEFAULT_UP : new THREE.Vector3(1, 0, 0)).normalize();
+      } else {
+        q.setFromUnitVectors(prevT, t);
+        nrm.applyQuaternion(q);
+        nrm.addScaledVector(t, -nrm.dot(t)).normalize();
+      }
+      prevT.copy(t);
+      bin.crossVectors(t, nrm);
+      // the ring sits square to the bisector, so across the bend it's
+      // stretched to keep the tube its full width through the turn
+      const miter = 1 / Math.max(0.5, t.dot(t1));
+      bend.copy(t1).addScaledVector(t, -t.dot(t1));
+      if (bend.lengthSq() > 1e-9) bend.normalize();
+      const base = pos.length / 3, uu = u(run[i].z);
+      for (let k = 0; k < SIDES; k++) {
+        const ang = 2 * Math.PI * k / SIDES;
+        o.copy(nrm).multiplyScalar(Math.cos(ang)).addScaledVector(bin, Math.sin(ang));
+        v.copy(o).addScaledVector(bend, (miter - 1) * o.dot(bend)).multiplyScalar(r).add(p);
+        pos.push(v.x, v.y, v.z);
+        nor.push(o.x, o.y, o.z);
+        uv.push(uu, 0.5);
+        if (i > 0) {
+          const k1 = (k + 1) % SIDES, a0 = base - SIDES + k, a1 = base - SIDES + k1, b0 = base + k, b1 = base + k1;
+          idx.push(a0, a1, b1, a0, b1, b0);
+        }
+      }
+    }
+  }
+  // a ball at each of `at` ({ p, z }, stretched as for sweep)
+  function balls(at, r, u, out, detail = 1) {
+    const { pos, nor, uv, idx } = out, o = new THREE.Vector3();
+    const bp = new THREE.IcosahedronGeometry(r, detail).attributes.position;
+    for (const nd of at) {
+      const base = pos.length / 3, uu = u(nd.z);
+      for (let i = 0; i < bp.count; i++) {
+        o.fromBufferAttribute(bp, i);
+        pos.push(o.x + nd.p.x, o.y + nd.p.y, o.z + nd.p.z);
+        o.normalize(); nor.push(o.x, o.y, o.z);
+        uv.push(uu, 0.5);
+      }
+      for (let i = 0; i < bp.count; i++) idx.push(base + i);   // non-indexed: one triangle per three
+    }
+  }
+  // the tubes and balls as a mesh, scaled back down in y
+  function tubeMesh(out, mat) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(out.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(out.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(out.uv, 2));
+    g.setIndex(out.idx);
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.scale.y = 1 / world.scale.y;
+    return mesh;
+  }
+  const tubes = () => ({ pos: [], nor: [], uv: [], idx: [] });
+  // a survey point, stretched by the vertical scale, for sweep and balls
+  const at = q => { const p = P(q); p.y *= world.scale.y; return { p, z: q[2] }; };
+
+  // The centreline as continuous tubes: the legs (those `keep` keeps) are
+  // joined into runs between junctions and ends, each swept as a tube,
+  // and a ball at every junction and end. Built with the vertical scale
+  // applied, so the tubes stay round.
+  function centrelineTubes(mat, u, r, keep, sides = 8) {
+    const L = S.legs;
     const nodes = new Map(), node = (i) => {
       const key = `${L[i]},${L[i + 1]},${L[i + 2]}`;
       let nd = nodes.get(key);
       if (!nd) {
-        nd = { p: P(L.slice(i, i + 3)), z: L[i + 2], edges: [] };
-        nd.p.y *= ex;
+        nd = { ...at(L.slice(i, i + 3)), edges: [] };
         nodes.set(key, nd);
       }
       return nd;
@@ -908,7 +1019,7 @@ if (!STILL && document.createElement('a').relList.supports?.('ar')) {
     const edges = [];
     for (let i = 0; i < L.length; i += 6) {
       const a = node(i), b = node(i + 3);
-      if (a === b) continue;
+      if (a === b || !keep(a.p) || !keep(b.p)) continue;
       const e = { a, b, done: false };
       a.edges.push(e); b.edges.push(e); edges.push(e);
     }
@@ -926,77 +1037,19 @@ if (!STILL && document.createElement('a').relList.supports?.('ar')) {
       runs.push(run);
     };
     for (const nd of nodes.values()) if (nd.edges.length !== 2) nd.edges.forEach(e => e.done || walk(nd, e));
-    const balls = [...nodes.values()].filter(nd => nd.edges.length !== 2);
-    for (const e of edges) if (!e.done) { balls.push(e.a); walk(e.a, e); }
-
-    const pos = [], nor = [], uv = [], idx = [];
-    const t = new THREE.Vector3(), t0 = new THREE.Vector3(), t1 = new THREE.Vector3(), nrm = new THREE.Vector3(), bin = new THREE.Vector3();
-    const o = new THREE.Vector3(), v = new THREE.Vector3(), bend = new THREE.Vector3();
-    const q = new THREE.Quaternion(), prevT = new THREE.Vector3();
-    for (const run of runs) {
-      const n = run.length;
-      for (let i = 0; i < n; i++) {
-        const p = run[i].p;
-        t0.subVectors(p, run[Math.max(0, i - 1)].p).normalize();
-        t1.subVectors(run[Math.min(n - 1, i + 1)].p, p).normalize();
-        if (i === 0) t0.copy(t1);
-        if (i === n - 1) t1.copy(t0);
-        t.addVectors(t0, t1);
-        if (t.lengthSq() < 1e-6) t.copy(t1); else t.normalize();
-        if (i === 0) {
-          // any normal to start with, then carried along the run without twisting
-          nrm.crossVectors(t, Math.abs(t.y) < 0.9 ? THREE.Object3D.DEFAULT_UP : new THREE.Vector3(1, 0, 0)).normalize();
-        } else {
-          q.setFromUnitVectors(prevT, t);
-          nrm.applyQuaternion(q);
-          nrm.addScaledVector(t, -nrm.dot(t)).normalize();
-        }
-        prevT.copy(t);
-        bin.crossVectors(t, nrm);
-        // the ring sits square to the bisector, so across the bend it's
-        // stretched to keep the tube its full width through the turn
-        const miter = 1 / Math.max(0.5, t.dot(t1));
-        bend.copy(t1).addScaledVector(t, -t.dot(t1));
-        if (bend.lengthSq() > 1e-9) bend.normalize();
-        const base = pos.length / 3, uu = u(run[i].z);
-        for (let k = 0; k < SIDES; k++) {
-          const ang = 2 * Math.PI * k / SIDES;
-          o.copy(nrm).multiplyScalar(Math.cos(ang)).addScaledVector(bin, Math.sin(ang));
-          v.copy(o).addScaledVector(bend, (miter - 1) * o.dot(bend)).multiplyScalar(r).add(p);
-          pos.push(v.x, v.y, v.z);
-          nor.push(o.x, o.y, o.z);
-          uv.push(uu, 0.5);
-          if (i > 0) {
-            const k1 = (k + 1) % SIDES, a0 = base - SIDES + k, a1 = base - SIDES + k1, b0 = base + k, b1 = base + k1;
-            idx.push(a0, a1, b1, a0, b1, b0);
-          }
-        }
-      }
-    }
-    // balls at the junctions and ends
-    const ball = new THREE.IcosahedronGeometry(r * 1.15, 1);
-    const bp = ball.attributes.position;
-    for (const nd of balls) {
-      const base = pos.length / 3, uu = u(nd.z);
-      for (let i = 0; i < bp.count; i++) {
-        o.fromBufferAttribute(bp, i);
-        pos.push(o.x + nd.p.x, o.y + nd.p.y, o.z + nd.p.z);
-        o.normalize(); nor.push(o.x, o.y, o.z);
-        uv.push(uu, 0.5);
-      }
-      for (let i = 0; i < bp.count; i++) idx.push(base + i);   // non-indexed: one triangle per three
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    const mesh = new THREE.Mesh(g, mat);
-    mesh.scale.y = 1 / ex;
-    return mesh;
+    const ends = [...nodes.values()].filter(nd => nd.edges.length && nd.edges.length !== 2);
+    for (const e of edges) if (!e.done) { ends.push(e.a); walk(e.a, e); }
+    const out = tubes();
+    for (const run of runs) sweep(run, r, u, out, sides);
+    balls(ends, r * 1.15, u, out, sides < 8 ? 0 : 1);
+    return tubeMesh(out, mat);
   }
 
-  function arScene() {
+  const flat = hex => new THREE.MeshStandardMaterial({ color: hex, emissive: hex, roughness: 0.6, metalness: 0 });
+
+  // rt: the route and step to show, or null for the whole cave as on screen;
+  // yaw: how far to turn it (radians, anticlockwise from above)
+  function arScene(rt, yaw) {
     const rampTex = (k = 1) => {
       const cv = document.createElement('canvas');
       cv.width = 256; cv.height = 4;
@@ -1007,40 +1060,69 @@ if (!STILL && document.createElement('a').relList.supports?.('ar')) {
       return t;
     };
     // lit, but with enough glow that the colours read on the shaded side
-    // (the exporter ignores the emissive strength, so the glow is a dimmer ramp)
-    const caveMat = new THREE.MeshStandardMaterial({ map: rampTex(), emissiveMap: rampTex(0.35), emissive: 0xffffff, roughness: 0.8, metalness: 0 });
+    // (the exporter ignores the emissive strength, so the glow is a dimmer
+    // ramp); dimmer with a route, so the route stands out
+    const caveMat = rt
+      ? new THREE.MeshStandardMaterial({ map: rampTex(0.55), emissiveMap: rampTex(0.2), emissive: 0xffffff, roughness: 0.8, metalness: 0 })
+      : new THREE.MeshStandardMaterial({ map: rampTex(), emissiveMap: rampTex(0.35), emissive: 0xffffff, roughness: 0.8, metalness: 0 });
     const u = z => (0.5 + 255 * Math.min(1, Math.max(0, alt01(z)))) / 256;
+
+    // with a route, only the cave and ground around it
+    let keep = () => true, r = Math.max(W, HH) / 700, span = 0;
+    if (rt) {
+      const pts = rt.route.nodes.map(n => P(gp(n)));
+      const xs = pts.map(p => p.x), zs = pts.map(p => p.z);
+      let x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+      const m = Math.max(60, 0.25 * Math.max(x1 - x0, z1 - z0));
+      x0 -= m; x1 += m; z0 -= m; z1 += m;
+      span = Math.max(x1 - x0, z1 - z0);
+      // and of the cave, only the passages near the route (the rest made a
+      // big file on a long route, for little): within a twentieth or so of
+      // the model (10 cm of the 2 m), 25 m at least, of a point on it
+      const near = Math.max(25, span * 0.05), cell = new Map(), ck = (x, z) => `${Math.floor(x / near)},${Math.floor(z / near)}`;
+      for (let d = 0; d <= rt.route.length; d += near / 3) { const q = P(rt.route.pointAt(d)); cell.set(ck(q.x, q.z), true); }
+      const nearRoute = v => { const cx = Math.floor(v.x / near), cz = Math.floor(v.z / near);
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (cell.has(`${cx + i},${cz + j}`)) return true;
+        return false; };
+      keep = v => v.x >= x0 && v.x <= x1 && v.z >= z0 && v.z <= z1 && nearRoute(v);
+      r = span / 700;
+    }
 
     const group = new THREE.Group();
     if (walls && walls.visible) {
       const wp = S.walls.pos, n = wp.length / 3, uv = new Float32Array(n * 2).fill(0.5);
       for (let i = 0; i < n; i++) uv[2 * i] = u(wp[3 * i + 2]);
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', walls.geometry.attributes.position);
+      const g = new THREE.BufferGeometry(), pa = walls.geometry.attributes.position;
+      g.setAttribute('position', pa);
       g.setAttribute('normal', walls.geometry.attributes.normal);
       g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       // every triangle again the other way round, so it shows from inside and out
-      const idx = S.walls.idx, both = new Uint32Array(idx.length * 2);
+      const v = new THREE.Vector3(), kept = i => keep(v.fromBufferAttribute(pa, i));
+      const idx = rt ? S.walls.idx.filter((_, i, a) => { const t = i - i % 3; return kept(a[t]) && kept(a[t + 1]) && kept(a[t + 2]); }) : S.walls.idx;
+      const both = new Uint32Array(idx.length * 2);
       both.set(idx);
       for (let i = 0; i < idx.length; i += 3) both.set([idx[i], idx[i + 2], idx[i + 1]], idx.length + i);
       g.setIndex(new THREE.BufferAttribute(both, 1));
       group.add(new THREE.Mesh(g, caveMat));
     }
-    if (legs.visible && S.legs.length) group.add(centrelineTubes(caveMat, u));
-    const opacity = groundMat.uniforms.uOpacity.value;
-    if (opacity > 0.02) {
-      // the ground at a coarser grid, and the imagery with the ground's
-      // opacity in its alpha, which is where Quick Look takes it from
-      const s = Math.ceil(Math.max(TW, TH) / 160);
-      const is = [], js = [];
-      for (let i = 0; i < TW; i += s) is.push(i);
-      if (is[is.length - 1] !== TW - 1) is.push(TW - 1);
-      for (let j = 0; j < TH; j += s) js.push(j);
-      if (js[js.length - 1] !== TH - 1) js.push(TH - 1);
+    // (with a route, the cave is the background: fewer sides, a smaller file)
+    if (legs.visible && S.legs.length) group.add(centrelineTubes(caveMat, u, r, keep, rt ? 5 : 8));
+    const opacity = groundMat.uniforms.uOpacity.value, gpos = ground?.geometry.attributes.position.array;
+    if (gpos && opacity > 0.02) {
+      // the ground at a coarser grid (and with a route, just around it), and
+      // the imagery with the ground's opacity in its alpha, which is where
+      // Quick Look takes it from
+      const v = new THREE.Vector3();
+      const allI = [], allJ = [];
+      for (let i = 0; i < TW; i++) if (keep(v.set(gpos[3 * i], 0, gpos[2]))) allI.push(i);
+      for (let j = 0; j < TH; j++) if (keep(v.set(gpos[0], 0, gpos[3 * j * TW + 2]))) allJ.push(j);
+      const s = Math.ceil(Math.max(allI.length, allJ.length) / 160);
+      const every = all => { const a = all.filter((_, n) => n % s === 0); if (a[a.length - 1] !== all[all.length - 1]) a.push(all[all.length - 1]); return a; };
+      const is = every(allI), js = every(allJ);
       const gw = is.length, gh = js.length, pos = new Float32Array(gw * gh * 3), uv = new Float32Array(gw * gh * 2);
       js.forEach((j, jj) => is.forEach((i, ii) => {
         const k = jj * gw + ii;
-        pos.set(ground.geometry.attributes.position.array.subarray(3 * (j * TW + i), 3 * (j * TW + i) + 3), 3 * k);
+        pos.set(gpos.subarray(3 * (j * TW + i), 3 * (j * TW + i) + 3), 3 * k);
         uv.set(ground.geometry.attributes.uv.array.subarray(2 * (j * TW + i), 2 * (j * TW + i) + 2), 2 * k);
       }));
       const idx = [];
@@ -1074,39 +1156,265 @@ if (!STILL && document.createElement('a').relList.supports?.('ar')) {
       group.add(new THREE.Mesh(under, new THREE.MeshStandardMaterial({ color: 0x000000, emissiveMap: imagery(1), emissive: 0xffffff, roughness: 1, metalness: 0 })));
     }
 
-    // a couple of metres across, centred, and lifted to about waist height
-    // so it's easy to walk round and look into when it's set on the floor
+    let here = null, ring = null;
+    if (rt) {
+      const R = rt.route, pts = R.nodes.map(gp), floor = Math.min(...pts.map(p => p[2])) - 6;
+      const s = steps[cur] || { i: 0, alts: [] }, nxt = steps[cur + 1];
+      // the route, as on screen: amber (gold dashes run along it, below)
+      const way = tubes();
+      sweep(pts.map(at), r * 2.2, u, way);
+      group.add(tubeMesh(way, flat(0x8a6420)));
+      // this step's stretch, to the next step, in cyan over it, and the ways
+      // not to take there in red, as on screen
+      const stretch = tubes();
+      sweep(R.nodes.slice(s.i, (nxt ? nxt.i : R.nodes.length - 1) + 1).map(n => at(gp(n))), r * 2.7, u, stretch);
+      group.add(tubeMesh(stretch, flat(0x7fe3ff)));
+      const not = tubes();
+      for (const w of waysNotTaken(s)) sweep(w.map(at), r * 1.7, u, not);
+      if (not.pos.length) group.add(tubeMesh(not, flat(0xff5a5a)));
+      // the curtain, as on screen: the route's height hung from it down to a
+      // little below its lowest point, coloured by altitude and fading
+      // downwards, seen from either side; and thin posts down it, the
+      // rollercoaster's supports
+      const cv = document.createElement('canvas');
+      cv.width = 256; cv.height = 64;
+      const cg = cv.getContext('2d'), c = new THREE.Color();
+      for (let x = 0; x < 256; x++) for (let y = 0; y < 64; y++) {
+        const f = 1 - y / 63;
+        ramp(x / 255, c);
+        cg.fillStyle = `rgba(${c.r * 255 | 0},${c.g * 255 | 0},${c.b * 255 | 0},${(0.04 + 0.42 * f * f).toFixed(3)})`;
+        cg.fillRect(x, 63 - y, 1, 1);
+      }
+      const ct = new THREE.CanvasTexture(cv); ct.colorSpace = THREE.SRGBColorSpace;
+      const cpos = [], cnor = [], cuv = [], cidx = [];
+      for (let q = 0; q < pts.length - 1; q++) {
+        const a = at(pts[q]), b = at(pts[q + 1]), fa = at([pts[q][0], pts[q][1], floor]), fb = at([pts[q + 1][0], pts[q + 1][1], floor]);
+        const n = new THREE.Vector3().subVectors(b.p, a.p).cross(new THREE.Vector3(0, 1, 0)).normalize();
+        for (const side of [1, -1]) {
+          const base = cpos.length / 3;
+          for (const [v, uu, vv] of [[a.p, u(pts[q][2]), 1], [b.p, u(pts[q + 1][2]), 1], [fa.p, u(pts[q][2]), 0], [fb.p, u(pts[q + 1][2]), 0]]) {
+            cpos.push(v.x, v.y, v.z); cnor.push(n.x * side, n.y * side, n.z * side); cuv.push(uu, vv);
+          }
+          cidx.push(...(side > 0 ? [base, base + 2, base + 1, base + 1, base + 2, base + 3] : [base, base + 1, base + 2, base + 1, base + 3, base + 2]));
+        }
+      }
+      group.add(tubeMesh({ pos: cpos, nor: cnor, uv: cuv, idx: cidx },
+        new THREE.MeshStandardMaterial({ map: ct, emissiveMap: ct, emissive: 0xffffff, transparent: true, roughness: 1, metalness: 0 })));
+      const posts = tubes(), gap = span / 45;
+      for (let d = 0; d <= R.length + 1e-6; d += Math.max(gap, R.length / 400)) {
+        const q = R.pointAt(d);
+        sweep([at([q[0], q[1], floor]), at(q)], r * 0.35, () => u(q[2]), posts, 6);
+      }
+      group.add(tubeMesh(posts, new THREE.MeshStandardMaterial({ map: rampTex(0.9), emissiveMap: rampTex(0.4), emissive: 0xffffff, roughness: 0.8, metalness: 0 })));
+      // the start and end, as on screen: green and red, ringed in white
+      ring = (q, rad) => {
+        const g = new THREE.TorusGeometry(rad, rad * 0.16, 8, 32);
+        g.rotateX(Math.PI / 2);
+        const m = new THREE.Mesh(g, flat(0xffffff));
+        m.position.copy(P(q));
+        m.scale.y = 1 / world.scale.y;
+        return m;
+      };
+      for (const [q, col] of [[pts[0], 0x4fd18b], [pts[pts.length - 1], 0xff6b6b]]) {
+        const b = tubes(); balls([at(q)], r * 4, () => 0.5, b); group.add(tubeMesh(b, flat(col)));
+        group.add(ring(q, r * 5.2));
+      }
+      // the current step: ringed, and a pin from it up to a little above the
+      // surface, to find it from above (its cyan ball pulses, below)
+      here = gp(R.nodes[s.i]);
+      group.add(ring(here, r * 6));
+      const hp = P(here);
+      let gi = 0, gj = 0;
+      if (gpos) for (let i = 1; i < TW; i++) if (Math.abs(gpos[3 * i] - hp.x) < Math.abs(gpos[3 * gi] - hp.x)) gi = i;
+      if (gpos) for (let j = 1; j < TH; j++) if (Math.abs(gpos[3 * j * TW + 2] - hp.z) < Math.abs(gpos[3 * gj * TW + 2] - hp.z)) gj = j;
+      const top = Math.max(hp.y, gpos ? gpos[3 * (gj * TW + gi) + 1] : hp.y) + span * 0.04;
+      const pin = tubes();
+      sweep([at(here), at([here[0], here[1], top + zRef])], r * 0.5, () => 0.5, pin, 6);
+      balls([at([here[0], here[1], top + zRef])], r * 2.5, () => 0.5, pin);
+      group.add(tubeMesh(pin, flat(0xffffff)));
+    }
+
+    // a couple of metres across, centred, and floating above a base plate on
+    // the floor or table, so it's easy to look into from all round and from
+    // below (Quick Look sets a model's lowest point on the surface it finds,
+    // so the plate is what sits there, and the model stands off it)
     const box = new THREE.Box3().setFromObject(group);
     const k = SIZE / Math.max(box.max.x - box.min.x, box.max.z - box.min.z, 1);
     const ex = world.scale.y;
     group.scale.set(k, k * ex, k);
     group.position.set(-k * (box.min.x + box.max.x) / 2, LIFT - k * ex * box.min.y, -k * (box.min.z + box.max.z) / 2);
-    const sc = new THREE.Scene();
-    sc.add(group);
+    const turn = new THREE.Group(), sc = new THREE.Scene();
+    turn.add(group);
+    sc.add(turn);
+    const anim = [];
+    const depth = k * (box.max.z - box.min.z) / 2, half = k * (box.max.x - box.min.x) / 2, A = 0.12;
+    {
+      // the base: dark and see-through, a little bigger than the model, with
+      // room at its north edge for the north arrow
+      const m = 0.08, x0 = -half - m, x1 = half + m, z0 = -depth - (rt ? A + 0.3 : m), z1 = depth + m, rad = 0.06;
+      const sh = new THREE.Shape();
+      sh.moveTo(x0 + rad, z0); sh.lineTo(x1 - rad, z0); sh.quadraticCurveTo(x1, z0, x1, z0 + rad);
+      sh.lineTo(x1, z1 - rad); sh.quadraticCurveTo(x1, z1, x1 - rad, z1); sh.lineTo(x0 + rad, z1);
+      sh.quadraticCurveTo(x0, z1, x0, z1 - rad); sh.lineTo(x0, z0 + rad); sh.quadraticCurveTo(x0, z0, x0 + rad, z0);
+      const g = new THREE.ShapeGeometry(sh, 6);
+      g.rotateX(Math.PI / 2);             // flat, facing up (the shape's y is the floor's z)
+      g.attributes.normal.array.forEach((v, i, a) => { a[i] = i % 3 === 1 ? 1 : 0; });
+      g.index && g.setIndex([...g.index.array].reverse());
+      turn.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x0b0f14, transparent: true, opacity: 0.45, roughness: 1, metalness: 0 })));
+    }
+    if (rt) {
+      // a north arrow on the base
+      const sh = new THREE.Shape([[-0.25, 0], [-0.25, 0.55], [-0.6, 0.55], [0, 1], [0.6, 0.55], [0.25, 0.55], [0.25, 0]].map(([x, y]) => new THREE.Vector2(x * A / 2, y * A)));
+      const arrow = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.006, bevelEnabled: false }), flat(0xffffff));
+      arrow.rotation.x = -Math.PI / 2;
+      arrow.position.set(0, 0.002, -depth - 0.06);
+      turn.add(arrow);
+      const nc = document.createElement('canvas'); nc.width = nc.height = 128;
+      const ng = nc.getContext('2d');
+      ng.fillStyle = '#fff'; ng.font = '700 110px Inter, system-ui, sans-serif'; ng.textAlign = 'center'; ng.textBaseline = 'middle';
+      ng.fillText('N', 64, 70);
+      const nt = new THREE.CanvasTexture(nc); nt.colorSpace = THREE.SRGBColorSpace;
+      const nl = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 0.08), new THREE.MeshStandardMaterial({ map: nt, emissiveMap: nt, emissive: 0xffffff, transparent: true, roughness: 1, metalness: 0 }));
+      nl.rotation.x = -Math.PI / 2;
+      nl.position.set(0, 0.01, -depth - 0.06 - A - 0.05);
+      turn.add(nl);
+    }
+    turn.rotation.y = yaw;
     sc.updateMatrixWorld(true);
-    return sc;
+
+    if (rt) {
+      // the names, as on screen: white on a dark tag, for the start, the end
+      // and each passage the route goes into, standing above the route
+      // across it, so they read from either side
+      const R = rt.route, local = q => P(q).applyMatrix4(group.matrix);
+      group.updateMatrix();
+      const tags = [[R.p(0), R.nodes[0], routeFrom], [R.p(R.nodes.length - 1), R.nodes[R.nodes.length - 1], routeTo]];
+      let last = null;
+      R.nodes.forEach((n, i) => {
+        const t = G.passage[n] >= 0 ? G.passages[G.passage[n]] : null;
+        if (t && t !== last && i > 0 && i < R.nodes.length - 1 && !tags.some(x => x[2] === t)) tags.push([R.p(i), n, t]);
+        if (t) last = t;
+      });
+      const H = 0.022;   // the tag's height in the room, metres
+      // (not a passage's if it would stand within 9 cm of another: the start
+      // and end first, then the passages in order)
+      const placed = [];
+      for (const [q, n, t] of tags) {
+        const at0 = local(q);
+        if (placed.some(p => p.distanceTo(at0) < 0.09)) continue;
+        placed.push(at0);
+        const c = document.createElement('canvas'), g = c.getContext('2d'), fs = 44;
+        g.font = `600 ${fs}px Inter, system-ui, sans-serif`;
+        c.width = Math.ceil(g.measureText(t).width) + 40; c.height = 72;
+        g.fillStyle = 'rgba(12,16,22,0.82)';
+        g.beginPath(); g.roundRect(0, 0, c.width, c.height, 36); g.fill();
+        g.font = `600 ${fs}px Inter, system-ui, sans-serif`; g.fillStyle = '#fff'; g.textBaseline = 'middle';
+        g.fillText(t, 20, 38);
+        const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+        const mat = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, transparent: true, roughness: 1, metalness: 0 });
+        const w = H * c.width / c.height, k0 = R.nodes.indexOf(n);
+        const a = local(R.p(Math.max(0, k0 - 1))), b = local(R.p(Math.min(R.nodes.length - 1, k0 + 1)));
+        const yaw0 = Math.atan2(b.x - a.x, b.z - a.z) + Math.PI / 2;   // across the route
+        for (const flip of [0, Math.PI]) {
+          const m = new THREE.Mesh(new THREE.PlaneGeometry(w, H), mat);
+          m.position.copy(local(q)).add(new THREE.Vector3(0, 0.012 + H / 2, 0));
+          m.rotation.y = yaw0 + flip;
+          turn.add(m);
+        }
+      }
+      turn.updateMatrixWorld(true);
+    }
+    if (rt) {
+      // the moving parts, outside the model, so each is placed where it is
+      // in the room: gold dashes along the route, as on screen, each going
+      // one gap on in the loop to where the next began, so they flow on
+      // without a jump, turned along the way; and the current step pulsing
+      const R = rt.route, to = q => P(q).applyMatrix4(group.matrixWorld);
+      const rr = r * 2.2 * k;
+      const n = Math.max(8, Math.min(150, Math.round(R.length * k / 0.05))), g = R.length / n;
+      const dash = new THREE.CapsuleGeometry(rr * 1.06, g * k * 0.3, 3, 8), dashMat = flat(0xffd27a);
+      const up = new THREE.Vector3(0, 1, 0), q4 = new THREE.Quaternion(), dir = new THREE.Vector3();
+      for (let b = 0; b < n; b++) {
+        const m = new THREE.Mesh(dash, dashMat);
+        sc.add(m);
+        const keys = [];
+        for (let f = 0; f <= LOOP; f += 3) {
+          const d = (b + f / LOOP) * g, v = to(R.pointAt(d));
+          dir.subVectors(to(R.pointAt(Math.min(R.length, d + g * 0.3))), to(R.pointAt(Math.max(0, d - g * 0.3))));
+          if (dir.lengthSq() < 1e-12) dir.copy(up);
+          q4.setFromUnitVectors(up, dir.normalize());
+          keys.push([f, v, q4.clone()]);
+        }
+        anim.push([m.id, `double3 xformOp:translate.timeSamples = {\n${keys.map(([f, v]) => `\t\t${f}: (${v.x.toFixed(4)}, ${v.y.toFixed(4)}, ${v.z.toFixed(4)}),`).join('\n')}\n\t}\n`
+          + `\tquatf xformOp:orient.timeSamples = {\n${keys.map(([f, , o]) => `\t\t${f}: (${o.w.toFixed(5)}, ${o.x.toFixed(5)}, ${o.y.toFixed(5)}, ${o.z.toFixed(5)}),`).join('\n')}\n\t}\n`
+          + `\tuniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]`]);
+      }
+      const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r * 4.5 * k, 2), flat(0x7fe3ff)), v = to(here);
+      sc.add(m);
+      anim.push([m.id, `double3 xformOp:translate = (${v.x.toFixed(4)}, ${v.y.toFixed(4)}, ${v.z.toFixed(4)})\n\tfloat3 xformOp:scale.timeSamples = {\n\t\t0: (1, 1, 1),\n\t\t${LOOP / 2}: (1.4, 1.4, 1.4),\n\t\t${LOOP}: (1, 1, 1),\n\t}\n\tuniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]`]);
+      sc.updateMatrixWorld(true);
+    }
+    return { scene: sc, anim };
+  }
+
+  // The exporter has no animation, so the moving parts are written into its
+  // model.usda afterwards: their transforms swapped for the time samples,
+  // and the loop's length in the header. Then zipped again, each file 64-byte
+  // aligned as USDZ needs (as the exporter does).
+  async function animate(data, anim) {
+    if (!anim.length) return data;
+    const { unzipSync, zipSync, strToU8, strFromU8 } = await import('three/addons/libs/fflate.module.js');
+    const files = unzipSync(data);
+    let usda = strFromU8(files['model.usda']);
+    usda = usda.replace('upAxis = "Y"\n)', `upAxis = "Y"\n\tstartTimeCode = 0\n\tendTimeCode = ${LOOP}\n\ttimeCodesPerSecond = ${FPS}\n)`);
+    for (const [id, ops] of anim)
+      usda = usda.replace(new RegExp(`(def Xform "Object_${id}"[^{]*\\{\\s*)matrix4d xformOp:transform = [^\\n]*\\n\\s*uniform token\\[\\] xformOpOrder = \\["xformOp:transform"\\]`), `$1${ops}`);
+    files['model.usda'] = strToU8(usda);
+    let offset = 0;
+    for (const name in files) {
+      const file = files[name];
+      offset += 34 + name.length;
+      if ((offset & 63) !== 4) files[name] = [file, { extra: { 12345: new Uint8Array(64 - (offset & 63)) } }];
+      offset = file.length;
+    }
+    return zipSync(files, { level: 0 });
   }
 
   btn.onclick = async () => {
     if (busy) return;
-    const key = [world.scale.y, walls?.visible, legs.visible, groundMat.uniforms.uOpacity.value.toFixed(2)].join();
-    if (made?.key !== key) {
-      busy = true; what.textContent = 'Preparing…';
-      try {
+    const rt = document.body.classList.contains('routing') && route ? { route } : null;
+    // with a route, the way the phone is facing, to turn the model's north to the north
+    const listen = rt && !compassOn && matchMedia('(pointer: coarse)').matches && 'DeviceOrientationEvent' in window && isSecureContext;
+    if (listen) {
+      let ok = true;
+      if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try { ok = await DeviceOrientationEvent.requestPermission() === 'granted'; } catch { ok = false; }
+      }
+      if (ok) { heading = null; addEventListener('deviceorientationabsolute', onOrient); addEventListener('deviceorientation', onOrient); }
+    }
+    busy = true; what.textContent = 'Preparing…';
+    try {
+      if (listen) for (let t = 0; t < 8 && heading === null; t++) await new Promise(r => setTimeout(r, 100));
+      const yaw = rt && heading !== null ? Math.round(heading / 5) * 5 * Math.PI / 180 : 0;
+      const key = [world.scale.y, walls?.visible, legs.visible, groundMat.uniforms.uOpacity.value.toFixed(2),
+        rt ? `${routeFrom}>${routeTo}@${cur}:${route.nodes.length}` : '', yaw.toFixed(3)].join();
+      if (made?.key !== key) {
         const { USDZExporter } = await import('three/addons/exporters/USDZExporter.js');
-        const data = await new USDZExporter().parse(arScene(), { quickLookCompatible: true });
+        const { scene: sc, anim } = arScene(rt, yaw);
+        const data = await animate(await new USDZExporter().parse(sc, { quickLookCompatible: true }), anim);
         if (made) URL.revokeObjectURL(made.url);
         made = { key, url: URL.createObjectURL(new Blob([data], { type: 'model/vnd.usdz+zip' })) };
         link.href = made.url;
-      } catch (e) {
-        console.error(e);
-        what.textContent = "AR didn't work";
-        busy = false;
-        return;
       }
+    } catch (e) {
+      console.error(e);
+      what.textContent = "AR didn't work";
+      return;
+    } finally {
       busy = false;
+      if (listen && !compassOn) { removeEventListener('deviceorientationabsolute', onOrient); removeEventListener('deviceorientation', onOrient); }
     }
-    what.textContent = 'View in AR';
+    what.textContent = label();
     link.click();
   };
 }
@@ -1277,6 +1585,20 @@ const nearestNode = p => { let best = 0, bd = Infinity; for (let i = 0; i < GN; 
 const ENTS = S.names.filter(n => n.entrance && !n.apart).map(n => n.t);
 const PLACES = S.names.filter(n => !n.apart).map(n => ({ name: n.t, node: nearestNode(n.at || n.p) }))
   .sort((a, b) => ((ENTS.indexOf(a.name) + 1 || 99) - (ENTS.indexOf(b.name) + 1 || 99)) || a.name.localeCompare(b.name));
+
+const HERE = new Map();          // 'Here (stn …)' -> station
+// a named place, or 'Here (stn …)' from a reroute (also from a shared address, so by station name)
+function placeBy(name) {
+  const p = PLACES.find(p => p.name === name);
+  if (p) return p;
+  if (!HERE.has(name)) {
+    const m = /^Here \(stn (.+)\)$/.exec(name);
+    const i = m ? G.stn.indexOf(m[1]) : -1;
+    if (i < 0) return null;
+    HERE.set(name, i);
+  }
+  return { name, node: HERE.get(name) };
+}
 
 // routes don't dive: they go through a sump only if there's no other way
 const WET = new Uint8Array(GN); for (const i of G.wet || []) WET[i] = 1;
@@ -1628,6 +1950,8 @@ function openRoute(fromName, toName, step = 0, fly = true) {
   const a = placeBy(fromName), b = placeBy(toName);
   if (!a || !b) return;
   routeFrom = fromName; routeTo = toName;
+  for (const [sel, n] of [['r-from', fromName], ['r-to', toName]])
+    if (HERE.has(n) && ![...$(sel).options].some(o => o.value === n)) $(sel).insertAdjacentHTML('afterbegin', `<option>${escHtml(n)}</option>`);
   $('r-from').value = fromName; $('r-to').value = toName;
   $('r-ends').textContent = `${fromName} \u2192 ${toName}`;
   const path = a.node === b.node ? null : shortest(a.node, b.node);
@@ -1679,12 +2003,16 @@ function closeRoute() {
 
 // the view of one step: from behind and above, facing the way you arrive,
 // so a turn to the right goes off to the right of the screen
+// Each step: from behind and above the junction, facing the way you arrive,
+// at the distance you're viewing from (85 m to begin with), so zooming in or
+// out stays as you left it from step to step.
+let stepDist = 85, stepShown = false;
 function stepView(s) {
   const i = s.i, here = toWorld(route.p(i));
   const b = (i ? route.dirAt(i, -1) : null) ?? route.dirAt(i, +1) ?? 0, r = b * Math.PI / 180;
   const fwd = new THREE.Vector3(Math.sin(r), 0, -Math.cos(r));
   const target = here.clone().addScaledVector(fwd, 10);
-  const dist = 85, el = 0.45;
+  const dist = stepDist, el = 0.45;
   const pos = target.clone().addScaledVector(fwd, -dist * Math.cos(el)).add(new THREE.Vector3(0, dist * Math.sin(el), 0));
   return { pos, target };
 }
@@ -1703,6 +2031,7 @@ function overview() {
 // card. It comes before the first step.
 let sheetTo = () => {};
 function showOverview(fly = true) {
+  stepShown = false;
   if (!route) return;
   dashUntil = performance.now() + 4000;
   cur = -1;
@@ -1725,8 +2054,28 @@ function showOverview(fly = true) {
   if (fly) flyTo(overview());
 }
 
+// the ways not to take at a step: each side passage for its first 15 m or
+// so, as survey points (for the 3D view and the AR model)
+function waysNotTaken(s) {
+  const out = [];
+  for (const [from, v] of s.alts) {
+    let u = from, w = v, run = 0;
+    const seen = new Set(route.nodes), way = [gp(u)];
+    for (let n = 0; n < 4 && run < 15; n++) {
+      way.push(gp(w));
+      run += adj[u].get(w); seen.add(w);
+      const on = [...adj[w].keys()].find(x => !seen.has(x));
+      if (on === undefined) break;
+      u = w; w = on;
+    }
+    out.push(way);
+  }
+  return out;
+}
 function goStep(k, fly = true, whole = false) {
   if (!route) return;
+  // keep the distance you were viewing a step from, if you'd zoomed
+  if (stepShown && !flying()) stepDist = Math.min(600, Math.max(12, camera.position.distanceTo(controls.target)));
   dashUntil = performance.now() + 4000;
   if (k < 0) { showOverview(fly); return; }
   cur = Math.min(steps.length - 1, k);
@@ -1736,19 +2085,10 @@ function goStep(k, fly = true, whole = false) {
   // this step's stretch, to the next step
   const i1 = nxt ? nxt.i : route.nodes.length - 1;
   setLine(stepLine, route.nodes.slice(s.i, i1 + 1).map(gp));
-  // the ways not to take: each side passage for its first 15 m or so
   const segs = [];
-  for (const [from, v] of s.alts) {
-    let u = from, w = v, run = 0;
-    const seen = new Set(route.nodes);
-    for (let n = 0; n < 4 && run < 15; n++) {
-      const a = lift(gp(u)), b = lift(gp(w));
-      segs.push(a.x, a.y, a.z, b.x, b.y, b.z);
-      run += adj[u].get(w); seen.add(w);
-      const on = [...adj[w].keys()].find(x => !seen.has(x));
-      if (on === undefined) break;
-      u = w; w = on;
-    }
+  for (const way of waysNotTaken(s)) for (let k = 0; k < way.length - 1; k++) {
+    const a = lift(way[k]), b = lift(way[k + 1]);
+    segs.push(a.x, a.y, a.z, b.x, b.y, b.z);
   }
   notLines.geometry.dispose();
   notLines.geometry = new LineSegmentsGeometry();
@@ -1782,6 +2122,7 @@ function goStep(k, fly = true, whole = false) {
   li?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   drawProfileMarker();
   history.replaceState(null, '', `#from=${encodeURIComponent(routeFrom)}&to=${encodeURIComponent(routeTo)}&step=${cur}`);
+  stepShown = !whole;
   if (fly) flyTo(whole ? overview() : stepView(s), whole ? 1600 : 1100);
 }
 
@@ -1983,13 +2324,32 @@ function focusAt(x, y) {
 }
 canvas.addEventListener('dblclick', e => focusAt(e.clientX, e.clientY));
 {
-  let lastTap = 0;
-  canvas.addEventListener('pointerup', e => {
+  // A double tap is two quick taps of one finger in one place: not the two
+  // fingers of a pinch lifting together (which flew the view back in to
+  // wherever they were, undoing the pinch), nor the end of a drag.
+  const down = new Map();       // touches now on the screen: where and when each began
+  let multi = false, lastTap = null;
+  canvas.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'touch') return;
-    const now = performance.now();
-    if (now - lastTap < 320) focusAt(e.clientX, e.clientY);
-    lastTap = now;
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
+    if (down.size > 1) { multi = true; lastTap = null; }
   });
+  const up = e => {
+    if (e.pointerType !== 'touch') return;
+    const d = down.get(e.pointerId);
+    down.delete(e.pointerId);
+    if (!d) return;
+    const tap = !multi && performance.now() - d.t < 300 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 10;
+    if (!down.size) multi = false;
+    if (!tap) { lastTap = null; return; }
+    const now = performance.now();
+    if (lastTap && now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
+      lastTap = null;
+      focusAt(e.clientX, e.clientY);
+    } else lastTap = { t: now, x: e.clientX, y: e.clientY };
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', e => { down.delete(e.pointerId); if (!down.size) multi = false; lastTap = null; });
 }
 
 // Keep the screen on while a route is open (it's released when the page is
@@ -2007,9 +2367,7 @@ new MutationObserver(() => { if ($('route').hidden) { wakeLock?.release(); wakeL
 // There's no GPS underground, so if you're not where the route says, say where
 // you are: tap the passage on the 3D view (the nearest survey station), or pick
 // the passage, and the route is worked out again from there.
-const HERE = new Map();          // 'Here (stn …)' -> station
 // (a function, so a route opened from the address while the page starts can use it)
-function placeBy(name) { return PLACES.find(p => p.name === name) || (HERE.has(name) ? { name, node: HERE.get(name) } : null); }
 let picking = false;
 function startPick() {
   picking = true;
@@ -2022,7 +2380,6 @@ function rerouteFrom(node) {
   endPick();
   const name = `Here (stn ${G.stn[node] || node})`;
   HERE.set(name, node);
-  if (![...$('r-from').options].some(o => o.value === name)) $('r-from').insertAdjacentHTML('afterbegin', `<option>${escHtml(name)}</option>`);
   openRoute(name, routeTo, 0, false);
   goStep(0);
 }
