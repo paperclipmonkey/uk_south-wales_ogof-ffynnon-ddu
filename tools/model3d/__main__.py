@@ -16,6 +16,7 @@ import argparse
 import array
 import datetime
 import gzip
+import heapq
 import hashlib
 import json
 import math
@@ -214,26 +215,52 @@ def main_part(g, dry=False):
     return best
 
 def load_names():
-    """data/names.json: entrances by station, and passage names by survey
-    or by station code."""
+    """data/names.json: entrances by station, places by station (the names
+    on SWCC's drawn survey), and passage names by survey or by station code."""
     return json.load(open(NAMES, encoding='utf-8'))
 
 
-def namer(names):
-    """station name -> passage name, or None: by its top-level survey, or
-    else by the pattern of its code."""
+PLACE_R, PLACE_DZ = 25, 15     # metres: how near a place a station takes its name
+
+
+def namer(names, stations):
+    """station name -> passage name, or None: by its top-level survey, else
+    the nearest place on the drawn survey (within PLACE_R across and
+    PLACE_DZ up or down), else by the pattern of its code."""
     surveys = names.get('surveys', {})
     codes = [(re.compile(k), v) for k, v in names.get('codes', {}).items()]
+    where = {n: p for n, p, f in stations if n}
+    cells = {}
+    for t, k in names.get('places', {}).items():
+        if k in where:
+            p = where[k]
+            cells.setdefault((p[0] // PLACE_R, p[1] // PLACE_R), []).append((t, p))
+    near = {}
+
+    def place(n):
+        if n not in near:
+            p, best = where.get(n), None
+            if p:
+                cx, cy = p[0] // PLACE_R, p[1] // PLACE_R
+                for t, q in (x for i in (-1, 0, 1) for j in (-1, 0, 1) for x in cells.get((cx + i, cy + j), ())):
+                    d = math.hypot(p[0] - q[0], p[1] - q[1])
+                    if d <= PLACE_R and abs(p[2] - q[2]) <= PLACE_DZ and (best is None or d < best[0]):
+                        best = (d, t)
+            near[n] = best and best[1]
+        return near[n]
 
     def name(n):
         t = surveys.get(n.split('.')[0])
-        return t or next((v for r, v in codes if r.search(n)), None)
+        return t or place(n) or next((v for r, v in codes if r.search(n)), None)
     return name
 
 
-def place_names(stations, name):
-    """One label per passage name, at the station nearest the middle of
-    all its stations."""
+def place_names(stations, name, at=None):
+    """One label per passage name: a place at its own station (at: {name:
+    station}), any other name at the station nearest the middle of all its
+    stations."""
+    at = at or {}
+    where = {n: p for n, p, f in stations if n}
     by = {}
     for n, p, f in stations:
         t = n and name(n)
@@ -241,6 +268,9 @@ def place_names(stations, name):
             by.setdefault(t, []).append(p)
     out = []
     for t, ps in by.items():
+        if at.get(t) in where:
+            out.append((t, *where[at[t]]))
+            continue
         mx, my = sum(p[0] for p in ps) / len(ps), sum(p[1] for p in ps) / len(ps)
         p = min(ps, key=lambda p: math.hypot(p[0] - mx, p[1] - my))
         out.append((t, *p))
@@ -286,6 +316,54 @@ def graph(legs, stations, name, rel, sumps=()):
             'passage': passage, 'passages': plist, 'survey': survey, 'surveys': slist, 'wet': wet}
 
 
+def ways(g, nm, at):
+    """The usual ways through the cave (names.json: each a chain of places
+    or entrances), as the nodes along them, the shortest dry way from each
+    place in a chain to the next. The routes keep to them where they can."""
+    pos = [g['pos'][i:i + 3] for i in range(0, len(g['pos']), 3)]
+    adj = [[] for _ in pos]
+    wet = set(g['wet'])
+    e = g['edges']
+    for k in range(0, len(e), 2):
+        a, b = e[k], e[k + 1]
+        if not (a in wet and b in wet):
+            d = math.dist(pos[a], pos[b]); adj[a].append((b, d)); adj[b].append((a, d))
+    station = {**nm.get('places', {}), **{t: k for k, t in nm.get('entrances', {}).items()}}
+
+    def node(t):
+        if station.get(t) not in at:
+            print(f'no place {t!r} for a way', file=sys.stderr)
+            return None
+        p = at[station[t]]
+        return min(range(len(pos)), key=lambda i: math.dist(pos[i], p))
+
+    def path(a, b):
+        dist, prev, q = {a: 0}, {}, [(0, a)]
+        while q:
+            d, u = heapq.heappop(q)
+            if u == b:
+                break
+            if d > dist[u]:
+                continue
+            for v, c in adj[u]:
+                if d + c < dist.get(v, math.inf):
+                    dist[v], prev[v] = d + c, u
+                    heapq.heappush(q, (d + c, v))
+        if b not in dist:
+            return []
+        out = [b]
+        while out[-1] != a:
+            out.append(prev[out[-1]])
+        return out
+    on = set()
+    for chain in nm.get('ways', []):
+        ns = [node(t) for t in chain]
+        for a, b in zip(ns, ns[1:]):
+            if a is not None and b is not None:
+                on.update(path(a, b))
+    return sorted(on)
+
+
 def build(out_dir, chromium=None):
     legs, stations = read_3d(SURVEY)
     cave = [p for a, b, f in legs if not f & 1 for p in (a, b)]
@@ -321,9 +399,10 @@ def build(out_dir, chromium=None):
         kinds[k] += rel(a) + rel(b)
 
     nm = load_names()
-    name = namer(nm)
+    name = namer(nm, stations)
     g = graph(legs, stations, name, rel, set(nm.get('sumps', ())))
-    names = [{'t': t, 'p': rel((x, y, z))} for t, x, y, z in place_names(stations, name)]
+    g['way'] = ways(g, nm, {n: rel(p) for n, p, f in stations if n})
+    names = [{'t': t, 'p': rel((x, y, z))} for t, x, y, z in place_names(stations, name, nm.get('places'))]
     # the sumps: each is a place at its dry end (where it meets the dry cave
     # nearest its middle), and places only beyond a sump aren't places to go
     gpos = lambda i: g['pos'][3 * i:3 * i + 3]

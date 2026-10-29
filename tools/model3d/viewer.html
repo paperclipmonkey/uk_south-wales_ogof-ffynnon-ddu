@@ -1602,6 +1602,11 @@ function placeBy(name) {
 
 // routes don't dive: they go through a sump only if there's no other way
 const WET = new Uint8Array(GN); for (const i of G.wet || []) WET[i] = 1;
+// and keep to the usual ways (the survey's ways, from names.json): a passage
+// off them counts as half as far again, so a route takes the usual way
+// unless another is much shorter
+const ONWAY = new Uint8Array(GN); for (const i of G.way || []) ONWAY[i] = 1;
+const OFFWAY = (G.way || []).length ? 1.6 : 1;
 function shortest(a, b, dive = false) {
   const dist = new Float64Array(GN).fill(Infinity), prev = new Int32Array(GN).fill(-1), heap = [[0, a]];
   const push = x => { heap.push(x); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
@@ -1618,7 +1623,10 @@ function shortest(a, b, dive = false) {
     const [d, u] = pop();
     if (d > dist[u]) continue;
     if (u === b) break;
-    for (const [v, c] of adj[u]) if ((dive || !(WET[u] && WET[v])) && d + c < dist[v]) { dist[v] = d + c; prev[v] = u; push([d + c, v]); }
+    for (const [v, c0] of adj[u]) {
+      const c = ONWAY[u] && ONWAY[v] ? c0 : c0 * OFFWAY;
+      if ((dive || !(WET[u] && WET[v])) && d + c < dist[v]) { dist[v] = d + c; prev[v] = u; push([d + c, v]); }
+    }
   }
   if (!isFinite(dist[b])) return dive ? null : shortest(a, b, true);
   const path = [];

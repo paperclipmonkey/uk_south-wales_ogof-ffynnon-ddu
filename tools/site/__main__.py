@@ -30,7 +30,9 @@ DATA = [
     ('OFDCPT.3d', 'The whole cave, processed by Survex', "Survex 3D file: SWCC's centreline survey of the cave, with sump and date information, as downloaded. Open it in Aven. The 3D view and the routes are made from it."),
 ]
 # ready-made routes on the landing page: the through trips, then from the entrances
-ROUTES = [('Top Entrance', 'Cwm Dwr Entrance'), ('Top Entrance', 'OFD I Entrance'), ('Cwm Dwr Entrance', 'OFD I Entrance'),
+ROUTES = [('Top Entrance', 'OFD I Entrance'), ('OFD I Entrance', 'Top Entrance'), ('Top Entrance', 'Cwm Dwr Entrance'),
+          ('Cwm Dwr Entrance', 'Top Entrance'), ('Cwm Dwr Entrance', 'OFD I Entrance'), ('OFD I Entrance', 'Cwm Dwr Entrance'),
+          ('Top Entrance', 'Main Streamway'), ('Top Entrance', 'The Columns'), ('Top Entrance', 'Northern Lights'),
           ('Top Entrance', 'OFD III Aven'), ('Top Entrance', 'Crystal Canal'), ('OFD I Entrance', 'OFD I Sumps'), ('OFD I Entrance', 'Sump 4')]
 
 
@@ -47,6 +49,9 @@ def routes(scene):
         adj[a].append((b, d))
         adj[b].append((a, d))
     node = {n['t']: min(range(len(pos)), key=lambda i: math.dist(pos[i], n['p'])) for n in scene['names'] if not n.get('apart')}
+    # keeping to the usual ways, as the 3D view does: off them a passage counts as 1.6 times as far
+    on = set(g.get('way', ()))
+    off = 1.6 if on else 1
 
     def path(a, b):
         dist, prev, q = {a: 0}, {}, [(0, a)]
@@ -57,6 +62,7 @@ def routes(scene):
             if d > dist[u]:
                 continue
             for v, c in adj[u]:
+                c = c if u in on and v in on else c * off
                 if d + c < dist.get(v, math.inf):
                     dist[v], prev[v] = d + c, u
                     heapq.heappush(q, (d + c, v))
@@ -91,7 +97,7 @@ def page(scene, rts, preview):
     cards = '\n'.join(f'''  <a class="card route" href="{link(fr, to)}">
     <div class="body"><h3>{e(fr)} &rarr; {e(to)}</h3>
     <p class="nums"><b>{km(L)}</b> &middot; up {round(up)} m, down {round(dn)} m</p>
-    <p>{'Through ' + e(', '.join(p for p in ps if p not in (fr, to))) if any(p not in (fr, to) for p in ps) else '&nbsp;'}</p></div>
+    <p>{(lambda via: ('Through ' if len(via) <= 6 else 'Through ' + e(', '.join(via[:2])) + ' &hellip; ') + e(', '.join(via if len(via) <= 6 else via[-4:])) if via else '&nbsp;')([p for p in ps if p not in (fr, to)])}</p></div>
   </a>''' for fr, to, L, up, dn, ps in rts)
     sizes = {f: os.path.getsize(os.path.join('data', f)) for f, _, _ in DATA}
     data_rows = '\n'.join(f'<tr><td><a href="data/{f}">{f}</a></td><td>{e(t)}</td><td>{e(d)}</td><td class="n">{sizes[f] / 1e3:.0f} kB</td></tr>'
