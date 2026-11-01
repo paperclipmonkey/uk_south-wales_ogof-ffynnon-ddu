@@ -653,7 +653,7 @@ const groundMat = new THREE.ShaderMaterial({
   depthWrite: false,
 });
 
-let ground;
+let ground, groundDepth;
 const surface = [];   // the ground, its block's sides and the grid under it
 {
   const n = TW * TH;
@@ -700,6 +700,7 @@ const surface = [];   // the ground, its block's sides and the grid under it
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
   }));
   depth.renderOrder = 1.9;
+  groundDepth = depth;
   surface.push(depth);
   world.add(depth);
   groundMat.depthFunc = THREE.LessEqualDepth;
@@ -1572,6 +1573,7 @@ function setDrawn(on) {
     drawn.was = { vs: world.scale.y, ground: groundMat.uniforms.uOpacity.value, mouse: { ...controls.mouseButtons }, touch: { ...controls.touches } };
     controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
     controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+    groundFlat(true);
     drawn.group.visible = true;
     setGround(0);
     const t = controls.target.clone(); t.y = 0;
@@ -1583,6 +1585,7 @@ function setDrawn(on) {
     const p = drawn.was; drawn.was = null; drawn.lockAt = 0;
     controls.minPolarAngle = 0; controls.maxPolarAngle = Math.PI;
     controls.mouseButtons = p.mouse; controls.touches = p.touch;
+    groundFlat(false);
     const t = controls.target.clone(); t.y = target().y * p.vs / world.scale.y;
     drawn.tween = { vs: [world.scale.y, p.vs], start: performance.now(), ms: MS };
     setGround(p.ground);
@@ -1591,6 +1594,14 @@ function setDrawn(on) {
     flyTo({ pos: t.clone().add(new THREE.Vector3(d * Math.cos(el) * Math.sin(az), d * Math.sin(el), d * Math.cos(el) * Math.cos(az))), target: t }, MS);
   }
   invalidate();
+}
+// Squashed, the ground lies in the same fraction of a metre as the cave, and
+// they'd fight for each pixel (the cave poking through in specks): on the
+// plan it's simply a layer over the cave, as it is from above in 3D.
+function groundFlat(on) {
+  if (!ground) return;
+  groundMat.depthTest = !on; groundDepth.material.depthWrite = !on;
+  groundMat.needsUpdate = groundDepth.material.needsUpdate = true;
 }
 $('drawn').onchange = e => setDrawn(e.target.checked);
 $('d-op').oninput = e => { drawn.meshes.forEach(m => { m.material.uniforms.uOp.value = +e.target.value; }); invalidate(); };
