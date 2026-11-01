@@ -1545,6 +1545,7 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
     }
     drawn.group = group; drawn.ready = true;
     $('drawn-row').hidden = false;
+    if (drawn.want) { setDrawn(true); if (route) goStep(cur); }      // (from the address: the route's view, on the plan)
     // for use with no signal, all of it (once the service worker's in charge:
     // it saves what's fetched), a few at a time
     const urls = [...M.tiles0.map(([i, j]) => `drawn/0/${i}_${j}.webp`), ...M.tiles1.map(([i, j]) => `drawn/1/${i}_${j}.webp`)];
@@ -1578,8 +1579,10 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
     };
   })();
 }
-// From straight above, the paper upright, d metres up
-const planView = (t, d) => ({ pos: t.clone().add(new THREE.Vector3().setFromSphericalCoords(d, 0.001, drawn.az)), target: t, turn: true });
+// From straight above, the paper upright, d metres up from the drawing
+// (looking at its level, not the cave's height: that's squashed away, and
+// a target left up there would drop as the cave flattens, the view with it)
+const planView = (t, d) => { t = t.clone().setY(0); return { pos: t.clone().add(new THREE.Vector3().setFromSphericalCoords(d, 0.001, drawn.az)), target: t, turn: true }; };
 // On: the cave squashed onto the drawing, from straight above with the
 // paper upright, so its writing reads level (and kept
 // there, once there: turning and zooming, but no tilting), dragged about
@@ -1590,6 +1593,7 @@ function setDrawn(on) {
   drawn.on = on;
   $('drawn').checked = on;
   document.querySelectorAll('.not-drawn').forEach(el => { el.hidden = on; });     // (no height to scale on the plan)
+  drawn.want = false;
   $('drawn-credit').hidden = !on;
   const d = Math.min(R0, Math.max(150, camera.position.distanceTo(controls.target))), MS = 1400;
   if (on) {
@@ -1616,7 +1620,7 @@ function setDrawn(on) {
     const az = controls.getAzimuthalAngle(), el = 0.75;
     flyTo({ pos: t.clone().add(new THREE.Vector3(d * Math.cos(el) * Math.sin(az), d * Math.sin(el), d * Math.cos(el) * Math.cos(az))), target: t, turn: true }, MS);
   }
-  invalidate();
+  invalidate(); writeHash();
 }
 // Squashed, the ground lies in the same fraction of a metre as the cave, and
 // they'd fight for each pixel (the cave poking through in specks): on the
@@ -2198,7 +2202,7 @@ function closeRoute() {
   legsWide.material.opacity = 1; legsWide.material.transparent = false;
   $('route').hidden = true; document.body.classList.remove('routing');
   if (groundBefore !== null) { setGround(groundBefore); groundBefore = null; }
-  history.replaceState(null, '', location.pathname + location.search);
+  routeHash = ''; writeHash();
 }
 
 // the view of one step: from behind and above, facing the way you arrive,
@@ -2251,7 +2255,7 @@ function showOverview(fly = true) {
   $('r-steps').querySelectorAll('li.on').forEach(x => x.classList.remove('on'));
   $('r-steps').scrollTop = 0;
   if ($('pm-l')) { $('pm-l').setAttribute('visibility', 'hidden'); $('pm-c').setAttribute('visibility', 'hidden'); }
-  history.replaceState(null, '', `#from=${encodeURIComponent(routeFrom)}&to=${encodeURIComponent(routeTo)}`);
+  routeHash = `from=${encodeURIComponent(routeFrom)}&to=${encodeURIComponent(routeTo)}`; writeHash();
   if (innerWidth <= 640) sheetTo('half');
   if (fly) flyTo(overview());
 }
@@ -2323,7 +2327,7 @@ function goStep(k, fly = true, whole = false) {
   li?.classList.add('on');
   li?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   drawProfileMarker();
-  history.replaceState(null, '', `#from=${encodeURIComponent(routeFrom)}&to=${encodeURIComponent(routeTo)}&step=${cur}`);
+  routeHash = `from=${encodeURIComponent(routeFrom)}&to=${encodeURIComponent(routeTo)}&step=${cur}`; writeHash();
   stepShown = !whole;
   if (fly) flyTo(whole ? overview() : stepView(s), whole ? 1600 : 1100);
 }
@@ -2474,10 +2478,41 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape') closeRoute();
 });
 addEventListener('resize', () => { lineMats.forEach(m => m.resolution.set(innerWidth, innerHeight)); if (route) { drawProfile(); drawProfileMarker(); } });
+// The address: the route (#from=…&to=…&step=…) and a few of the view's
+// settings, only those changed from how the page starts, so a link opens
+// the view as it was shared: plan=1 (the drawn survey's 2D plan), vs (the
+// vertical scale), ground (how much of it shows), xray=1 and names=0.
+let routeHash = '';
+function writeHash() {
+  if (STILL) return;
+  const h = routeHash ? [routeHash] : [];
+  if (drawn.on) h.push('plan=1');
+  else {
+    const vs = +$('exag').querySelector('.on').dataset.v, g = groundMat.uniforms.uOpacity.value;
+    if (vs !== 1.5) h.push(`vs=${vs}`);
+    if ($('route').hidden && Math.abs(g - 0.7) > 0.005) h.push(`ground=${g.toFixed(2)}`);   // (a route puts it away, and back after)
+  }
+  if ($('xray').checked) h.push('xray=1');
+  if (!$('names').checked) h.push('names=0');
+  history.replaceState(null, '', h.length ? '#' + h.join('&') : location.pathname + location.search);
+}
+$('opacity').addEventListener('change', writeHash);
+for (const id of ['xray', 'names']) $(id).addEventListener('change', writeHash);
+$('exag').addEventListener('click', writeHash);
 {
-  // a route in the address (#from=…&to=…&step=…) opens straight away
   const h = new URLSearchParams(location.hash.slice(1));
-  if (h.get('from') && h.get('to') && !STILL) showRoute(h.get('from'), h.get('to'), +h.get('step') || 0);
+  const set = (id, on) => { $(id).checked = on; $(id).dispatchEvent(new Event('change')); };
+  if (!STILL) {
+    $('exag').querySelector(`[data-v="${h.get('vs')}"]`)?.click();
+    if (h.has('ground')) setGround(Math.min(1, Math.max(0, +h.get('ground') || 0)));
+    if (h.get('xray') === '1') set('xray', true);
+    if (h.get('names') === '0') set('names', false);
+    drawn.want = h.get('plan') === '1';     // (once the drawing has loaded, where there is one)
+    // a route opens straight away
+    if (h.get('from') && h.get('to')) showRoute(h.get('from'), h.get('to'), +h.get('step') || 0);
+    else writeHash();
+    if (drawn.want && drawn.ready) { setDrawn(true); if (route) goStep(cur); }
+  }
 }
 function routeFrame(dt) {
   if (route && performance.now() < dashUntil) routeDash.material.dashOffset -= dt * 18;
