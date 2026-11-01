@@ -1554,8 +1554,9 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
   })();
 }
 // On: the cave squashed onto the drawing, from straight above (and kept
-// there, once there: turning and zooming, but no tilting). Off: back to the
-// height, ground and view it had.
+// there, once there: turning and zooming, but no tilting), dragged about
+// like a map: left drag or one finger pans, right drag turns. Off: back to
+// the height, ground, view and controls it had.
 function setDrawn(on) {
   if (on === drawn.on || !drawn.ready) return;
   drawn.on = on;
@@ -1564,7 +1565,9 @@ function setDrawn(on) {
   $('drawn-credit').hidden = !on;
   const d = Math.min(R0, Math.max(150, camera.position.distanceTo(controls.target))), MS = 1400;
   if (on) {
-    drawn.was = { vs: world.scale.y, ground: groundMat.uniforms.uOpacity.value };
+    drawn.was = { vs: world.scale.y, ground: groundMat.uniforms.uOpacity.value, mouse: { ...controls.mouseButtons }, touch: { ...controls.touches } };
+    controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+    controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
     drawn.group.visible = true;
     setGround(0);
     const t = controls.target.clone(); t.y = 0;
@@ -1575,6 +1578,7 @@ function setDrawn(on) {
   } else {
     const p = drawn.was; drawn.was = null; drawn.lockAt = 0;
     controls.minPolarAngle = 0; controls.maxPolarAngle = Math.PI;
+    controls.mouseButtons = p.mouse; controls.touches = p.touch;
     const t = controls.target.clone(); t.y = target().y * p.vs / world.scale.y;
     drawn.tween = { vs: [world.scale.y, p.vs], start: performance.now(), ms: MS };
     setGround(p.ground);
@@ -2692,7 +2696,7 @@ function frame() {
     if (t >= 1) { fly = null; idleSince = now; }
   }
   // spin, pausing while someone is handling the model and for a few seconds after
-  controls.autoRotate = spinning && !fly && !userHolding && now - idleSince > 4000;
+  controls.autoRotate = spinning && !drawn.on && !fly && !userHolding && now - idleSince > 4000;   // (a map stays still)
   const moved = controls.update(dt);
   routeFrame(dt);
   frameView();
