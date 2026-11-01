@@ -859,9 +859,16 @@ let fly = null;
 for (const ev of ['pointerdown', 'wheel', 'touchstart'])
   canvas.addEventListener(ev, () => { if (fly) { fly = null; idleSince = performance.now(); } }, { capture: true, passive: true });
 const flying = () => fly !== null;   // (for where a parameter named fly hides it)
+// (v.turn: round the centre, the short way, rather than straight across:
+// from straight above, a straight line would pass over the centre and flip)
 function flyTo(v, ms = 1600) {
   invalidate();
   fly = { p0: camera.position.clone(), t0: controls.target.clone(), p1: v.pos, t1: v.target, start: performance.now(), ms };
+  if (v.turn) {
+    fly.s0 = new THREE.Spherical().setFromVector3(fly.p0.clone().sub(fly.t0));
+    fly.s1 = new THREE.Spherical().setFromVector3(v.pos.clone().sub(v.target));
+    fly.s1.theta = fly.s0.theta + Math.atan2(Math.sin(fly.s1.theta - fly.s0.theta), Math.cos(fly.s1.theta - fly.s0.theta));
+  }
 }
 // the fly-around: from just under the ground, looking up at the cave beneath it
 const home = () => viewFrom(Math.PI * 0.8, -0.12, R0 * 1.05);
@@ -1471,7 +1478,7 @@ $('v-side').onclick = () => drawn.on ? setDrawn(false) : flyTo(viewFrom(controls
 // each starting with the coarse tile and getting its own sharp one close up,
 // so the names on it can be read; under them, a sheet of plain paper, all
 // cut to the drawing's own edges.
-const drawn = { on: false, ready: false, meshes: [], was: null, tween: null, lockAt: 0 };
+const drawn = { on: false, ready: false, meshes: [], was: null, tween: null, lockAt: 0, az: 0 };
 const PLAN_VS = 0.001;           // the cave's vertical scale on the plan: 336 m deep to 0.3 m
 const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
 {
@@ -1515,6 +1522,9 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
     let C = M.paper.map(([x, y]) => new THREE.Vector2(x, -y));
     const area = C.reduce((s, a, i) => { const b = C[(i + 1) % 4]; return s + (b.x - a.x) * (b.y + a.y); }, 0);
     if (area > 0) C = C.reverse();
+    // the way to turn the view so the paper (and its writing) is upright: its
+    // left edge, bottom to top, pointing up the screen
+    { const [[x0, y0], , , [x3, y3]] = M.paper; drawn.az = Math.atan2(-(x0 - x3), y0 - y3); }
     const uniforms = (paper, off) => ({ map: { value: null }, uvOff: { value: off }, uvSc: { value: 1 / per }, uOp: { value: 1 }, uPaper: { value: paper }, uC: { value: C } });
     {
       const xs = C.map(c => c.x), zs = C.map(c => c.y), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
@@ -1569,7 +1579,10 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
     };
   })();
 }
-// On: the cave squashed onto the drawing, from straight above (and kept
+// From straight above, the paper upright, d metres up
+const planView = (t, d) => ({ pos: t.clone().add(new THREE.Vector3().setFromSphericalCoords(d, 0.001, drawn.az)), target: t, turn: true });
+// On: the cave squashed onto the drawing, from straight above with the
+// paper upright, so its writing reads level (and kept
 // there, once there: turning and zooming, but no tilting), dragged about
 // like a map: left drag or one finger pans, right drag turns. Off: back to
 // the height, ground, view and controls it had.
@@ -1589,7 +1602,7 @@ function setDrawn(on) {
     setGround(0);
     const t = controls.target.clone(); t.y = 0;
     drawn.tween = { vs: [world.scale.y, PLAN_VS], start: performance.now(), ms: MS };
-    flyTo({ pos: t.clone().add(new THREE.Vector3(0, d, 0.01)), target: t }, MS);
+    flyTo(planView(t, d), MS);
     drawn.lockAt = performance.now() + MS;
     drawn.sharpen?.();
   } else {
@@ -1602,7 +1615,7 @@ function setDrawn(on) {
     setGround(p.ground);
     setTimeout(() => { if (!drawn.on) drawn.group.visible = false; invalidate(); }, MS);
     const az = controls.getAzimuthalAngle(), el = 0.75;
-    flyTo({ pos: t.clone().add(new THREE.Vector3(d * Math.cos(el) * Math.sin(az), d * Math.sin(el), d * Math.cos(el) * Math.cos(az))), target: t }, MS);
+    flyTo({ pos: t.clone().add(new THREE.Vector3(d * Math.cos(el) * Math.sin(az), d * Math.sin(el), d * Math.cos(el) * Math.cos(az))), target: t, turn: true }, MS);
   }
   invalidate();
 }
@@ -2197,6 +2210,7 @@ function stepView(s) {
   const b = (i ? route.dirAt(i, -1) : null) ?? route.dirAt(i, +1) ?? 0, r = b * Math.PI / 180;
   const fwd = new THREE.Vector3(Math.sin(r), 0, -Math.cos(r));
   const target = here.clone().addScaledVector(fwd, 10);
+  if (drawn.on) return planView(here, stepDist * 1.6);      // (on the drawing: upright, to read it)
   const dist = stepDist, el = 0.45;
   const pos = target.clone().addScaledVector(fwd, -dist * Math.cos(el)).add(new THREE.Vector3(0, dist * Math.sin(el), 0));
   return { pos, target };
@@ -2208,6 +2222,7 @@ function overview() {
   const a = route.p(0), b = route.p(route.nodes.length - 1);
   const az = Math.atan2(b[0] - a[0], b[1] - a[1]) + Math.PI / 2;     // side on to the way
   const dist = Math.max(160, Math.max(size.x, size.z) * 1.15) * Math.max(1, Math.pow(1.3 / camera.aspect, 0.85));
+  if (drawn.on) return planView(c, dist * 1.4);
   const el = 0.75;
   return { pos: new THREE.Vector3(c.x + dist * Math.cos(el) * Math.sin(az), c.y + dist * Math.sin(el), c.z - dist * Math.cos(el) * Math.cos(az)), target: c };
 }
@@ -2750,8 +2765,11 @@ function frame() {
   const now = performance.now(), dt = Math.min(clock.getDelta(), 0.1);
   if (fly) {
     const t = Math.min(1, (now - fly.start) / fly.ms), e = ease(t);
-    camera.position.lerpVectors(fly.p0, fly.p1, e);
     controls.target.lerpVectors(fly.t0, fly.t1, e);
+    if (fly.s0) {
+      const a = fly.s0, b = fly.s1, lerp = (x, y) => x + (y - x) * e;
+      camera.position.setFromSphericalCoords(lerp(a.radius, b.radius), lerp(a.phi, b.phi), lerp(a.theta, b.theta)).add(controls.target);
+    } else camera.position.lerpVectors(fly.p0, fly.p1, e);
     if (t >= 1) { fly = null; idleSince = now; }
   }
   // spin, pausing while someone is handling the model and for a few seconds after
