@@ -1644,6 +1644,7 @@ function drawnFrame(now) {
   });
   c.addEventListener('pointermove', e => {
     if (!drag) return;
+    if (e.pointerType === 'mouse' && !e.buttons) return end();     // (let go outside the window)
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     if (!drag.moved) { drag.moved = true; c.classList.add('drag'); fly = null; userHolding = true; }
@@ -2475,15 +2476,47 @@ const pointerRay = (x, y) => {
   const v = new THREE.Vector3((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1, 0.5).unproject(camera);
   return v.sub(camera.position).normalize();
 };
+// A trackpad pinch comes as many small wheel steps with ctrl held, which the
+// controls took for mouse-wheel clicks (and on a Retina screen, halved):
+// barely moving. Pinched, the zoom keeps up with the fingers.
 canvas.addEventListener('wheel', e => {
+  controls.zoomSpeed = e.ctrlKey ? Math.max(1, devicePixelRatio | 0) / Math.log(1 / 0.95) : 1;
   const d = camera.position.distanceTo(controls.target);
   if (e.deltaY >= 0 || d > 25) return;            // zooming out, or still well back: the usual zoom
   e.preventDefault(); e.stopImmediatePropagation();
   fly = null; idleSince = performance.now();
-  const step = Math.min(8, Math.max(1, d * 0.2)) * Math.min(3, Math.abs(e.deltaY) / 100 || 1);
+  const step = Math.min(8, Math.max(1, d * 0.2)) * Math.min(3, Math.abs(e.deltaY) / (e.ctrlKey ? 10 : 100) || 1);
   const dir = pointerRay(e.clientX, e.clientY).multiplyScalar(step);
   camera.position.add(dir); controls.target.add(dir);
 }, { capture: true, passive: false });
+// Safari pinches with gesture events instead: made into the same pinch steps
+{
+  let last = 1, wheeled = 0;
+  canvas.addEventListener('wheel', e => { if (e.ctrlKey && e.isTrusted) wheeled = performance.now(); }, { capture: true, passive: true });
+  canvas.addEventListener('gesturestart', e => { last = 1; e.preventDefault(); });
+  canvas.addEventListener('gesturechange', e => {
+    e.preventDefault();
+    const dy = -100 * Math.log(e.scale / last); last = e.scale;
+    if (performance.now() - wheeled < 300 || !dy) return;     // (pinching as wheel steps already)
+    canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, clientX: e.clientX, clientY: e.clientY, ctrlKey: true, cancelable: true }));
+  });
+}
+// A drag let go outside the window never hears the button come up, so it
+// went on panning (and wouldn't zoom) once the pointer came back: back with
+// no button held, the drag ends there.
+{
+  let held = null;
+  canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') held = e.pointerId; }, { capture: true });
+  const up = () => { held = null; };
+  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+  const letGo = () => {
+    if (held === null) return;
+    const pointerId = held; held = null;
+    try { canvas.dispatchEvent(new PointerEvent('pointerup', { pointerId, pointerType: 'mouse', isPrimary: true })); } catch {}
+  };
+  addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !e.buttons) letGo(); }, { capture: true });
+  addEventListener('blur', letGo);
+}
 // the survey station nearest a point on the screen, or -1 if none is close
 function stationAt(x, y, within = 28) {
   const r = canvas.getBoundingClientRect(), v = new THREE.Vector3();
