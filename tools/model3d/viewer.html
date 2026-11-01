@@ -312,8 +312,7 @@
     <div class="row" id="splays-row"><label for="splays">Splay shots</label><label class="toggle"><input id="splays" type="checkbox"><span></span></label></div>
     <div class="row"><label for="names">Names</label><label class="toggle"><input id="names" type="checkbox" checked><span></span></label></div>
     <div class="row" id="drawn-row" hidden><label for="drawn" title="The 2D plan: the cave flattened onto the drawn survey, seen from above">Drawn survey (2D)</label><label class="toggle"><input id="drawn" type="checkbox"><span></span></label></div>
-    <div class="row drawn-x" hidden><label for="d-op">Drawing</label><input id="d-op" type="range" min="0.15" max="1" step="0.01" value="1"></div>
-    <div class="row"><label>Vertical scale</label>
+    <div class="row not-drawn"><label>Vertical scale</label>
       <span class="seg" id="exag"><button data-v="1">1&times;</button><button data-v="1.5" class="on">1.5&times;</button><button data-v="2.5">2.5&times;</button></span></div>
     <p class="hint">Scroll to zoom towards the pointer, and on through the cave. Double-click the cave to look there. Right-drag to move sideways.</p>
     <div class="buttons">
@@ -1491,7 +1490,7 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
       gl_Position = projectionMatrix * viewMatrix * w;
     }`;
   const FS = `
-    uniform sampler2D map; uniform float uOp, uPaper; uniform vec2 uC[4];
+    uniform sampler2D map; uniform float uPaper; uniform vec2 uC[4];
     varying vec2 vUv, vW;
     void main() {
       for (int i = 0; i < 4; i++) {                            // the paper's edges (corners clockwise)
@@ -1499,7 +1498,7 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
         if ((b.x - a.x) * (vW.y - a.y) - (b.y - a.y) * (vW.x - a.x) < 0.0) discard;
       }
       vec3 c = uPaper > 0.5 ? vec3(1.0) : texture2D(map, vUv).rgb;
-      gl_FragColor = vec4(mix(vec3(0.03, 0.05, 0.09), c, uOp), 1.0);   // (faded to the dark of the sky, not see-through)
+      gl_FragColor = vec4(c, 1.0);
     }`;
   (async () => {
     let M;
@@ -1525,7 +1524,7 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
     // the way to turn the view so the paper (and its writing) is upright: its
     // left edge, bottom to top, pointing up the screen
     { const [[x0, y0], , , [x3, y3]] = M.paper; drawn.az = Math.atan2(-(x0 - x3), y0 - y3); }
-    const uniforms = (paper, off) => ({ map: { value: null }, uvOff: { value: off }, uvSc: { value: 1 / per }, uOp: { value: 1 }, uPaper: { value: paper }, uC: { value: C } });
+    const uniforms = (paper, off) => ({ map: { value: null }, uvOff: { value: off }, uvSc: { value: 1 / per }, uPaper: { value: paper }, uC: { value: C } });
     {
       const xs = C.map(c => c.x), zs = C.map(c => c.y), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
       const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2),
@@ -1590,7 +1589,7 @@ function setDrawn(on) {
   if (on === drawn.on || !drawn.ready) return;
   drawn.on = on;
   $('drawn').checked = on;
-  document.querySelectorAll('.drawn-x').forEach(el => { el.hidden = !on; });
+  document.querySelectorAll('.not-drawn').forEach(el => { el.hidden = on; });     // (no height to scale on the plan)
   $('drawn-credit').hidden = !on;
   const d = Math.min(R0, Math.max(150, camera.position.distanceTo(controls.target))), MS = 1400;
   if (on) {
@@ -1628,7 +1627,6 @@ function groundFlat(on) {
   groundMat.needsUpdate = groundDepth.material.needsUpdate = true;
 }
 $('drawn').onchange = e => setDrawn(e.target.checked);
-$('d-op').oninput = e => { drawn.meshes.forEach(m => { m.material.uniforms.uOp.value = +e.target.value; }); invalidate(); };
 // each frame: the squashing as it moves, the lock to straight above once
 // there, and (now and then) the sharp tiles
 let drawnSharpAt = 0;
