@@ -311,6 +311,9 @@
     <div class="row"><label for="legs">Centreline</label><label class="toggle"><input id="legs" type="checkbox" checked><span></span></label></div>
     <div class="row" id="splays-row"><label for="splays">Splay shots</label><label class="toggle"><input id="splays" type="checkbox"><span></span></label></div>
     <div class="row"><label for="names">Names</label><label class="toggle"><input id="names" type="checkbox" checked><span></span></label></div>
+    <div class="row" id="drawn-row" hidden><label for="drawn">Drawn survey</label><label class="toggle"><input id="drawn" type="checkbox"><span></span></label></div>
+    <div class="row drawn-x" hidden><label for="d-lift" title="From a sheet under the cave to each passage at its own height">Lift to passages</label><input id="d-lift" type="range" min="0" max="1" step="0.01" value="0"></div>
+    <div class="row drawn-x" hidden><label for="d-op">Drawing</label><input id="d-op" type="range" min="0.15" max="1" step="0.01" value="1"></div>
     <div class="row"><label>Vertical scale</label>
       <span class="seg" id="exag"><button data-v="1">1&times;</button><button data-v="1.5" class="on">1.5&times;</button><button data-v="2.5">2.5&times;</button></span></div>
     <p class="hint">Scroll to zoom towards the pointer, and on through the cave. Double-click the cave to look there. Right-drag to move sideways.</p>
@@ -318,6 +321,7 @@
       <button class="btn" id="v-reset">Reset</button>
       <button class="btn" id="v-top">From above</button>
       <button class="btn" id="v-side">Over the ground</button>
+      <button class="btn" id="v-plan" hidden title="Flatten the cave onto the drawn survey and look straight down, or back">2D plan</button>
     </div>
   </div>
 </div>
@@ -360,7 +364,7 @@
   Survey: <a href="http://www.clipstone1.plus.com/survey3D.htm">OFD centreline survey</a>, &copy; South Wales Caving Club &middot;
   Ground: Welsh Government LiDAR 2020&ndash;22 DTM, &copy; Welsh Government, <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">OGL&nbsp;v3</a> &middot;
   Imagery: <span id="img-credit">&copy; Esri, Maxar, Earthstar Geographics and the GIS User Community</span> &middot;
-  Download: <a href="../data/OFDCPT.3d" download>the survey (.3d)</a>
+  Download: <a href="../data/OFDCPT.3d" download>the survey (.3d)</a><span id="drawn-credit" hidden> &middot; Drawn survey &copy; South Wales Caving Club 2014 (private, not for publishing)</span>
 </div>
 
 <div id="loading"><div class="inner">
@@ -1455,6 +1459,172 @@ $('exag').onclick = e => {
 $('v-reset').onclick = () => flyTo(home());
 $('v-top').onclick = () => flyTo(viewFrom(controls.getAzimuthalAngle(), 1.5, R0 * 1.15));
 $('v-side').onclick = () => flyTo(viewFrom(controls.getAzimuthalAngle(), 0.5));
+
+// -- the drawn survey ---------------------------------------------------------------------
+// Where it's been built into drawn/ (python3 -m tools.drawn: SWCC's drawing,
+// private, local only), the drawn survey turned north-up onto the grid, in
+// squares of 128 m, each a mesh on the 2 m height grid. Flat, it's a sheet
+// under the cave; lifted, each part of the drawing rises to the height of
+// the survey passage nearest it, so the drawn passages lie at their own
+// heights, crossing over and under each other, and the paper away from the
+// passages fades out. Each square starts with the coarse tile and gets its
+// own sharp one close up, so the names on it can be read.
+// The 2D plan flattens the cave onto the drawing (the vertical scale nearly
+// to nothing) and looks straight down, north up; and back.
+const drawn = { on: false, lift: 0, liftTo: 0, ready: false, meshes: [], plan: null, tween: null };
+{
+  const VS = `
+    attribute float aH; attribute float aValid;
+    uniform float uLift, uFlat; uniform vec2 uvOff; uniform float uvSc;
+    varying vec2 vUv; varying float vInvalid; varying vec3 vP;
+    void main() {
+      vUv = uvOff + uv * uvSc; vInvalid = 1.0 - aValid;
+      float y = mix(uFlat, aValid > 0.5 ? aH : uFlat, uLift);
+      vP = vec3(position.x, y, position.z);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(vP, 1.0);
+    }`;
+  const FS = `
+    uniform sampler2D map; uniform float uLift, uOp;
+    varying vec2 vUv; varying float vInvalid; varying vec3 vP;
+    void main() {
+      vec4 c = texture2D(map, vUv);
+      float lo = min(c.r, min(c.g, c.b)), hi = max(c.r, max(c.g, c.b));
+      if (lo > 0.93 && hi - lo < 0.035) discard;               // the paper
+      // the drop between passages at different heights: where the sheet is
+      // steeper than 45 degrees (by its normal, from one pixel to the next)
+      vec3 nm = normalize(cross(dFdx(vP), dFdy(vP)));
+      if (uLift > 0.05 && abs(nm.y) < 0.7) discard;
+      float a = uOp * (1.0 - vInvalid * smoothstep(0.05, 0.4, uLift));
+      if (a < 0.02) discard;
+      gl_FragColor = vec4(c.rgb, a);
+    }`;
+  (async () => {
+    let M;
+    try { const r = await fetch('drawn/meta.json'); if (!r.ok) return; M = await r.json(); } catch { return; }
+    const Hz = new Int16Array(await (await fetch('drawn/' + M.grid.file)).arrayBuffer());
+    const gw = M.grid.w, step = M.grid.step, NONE = M.grid.none;
+    const span1 = M.tile * M.level1, per = Math.round(M.level0 / M.level1), n = Math.round(span1 / step);
+    const loader = new THREE.TextureLoader();
+    const load = url => new Promise(res => loader.load(url, t => { t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4; res(t); }, undefined, () => res(null)));
+    const tex0 = new Map();
+    const coarse = (i, j) => { const k = `${i}_${j}`; if (!tex0.has(k)) tex0.set(k, load(`drawn/0/${k}.webp`)); return tex0.get(k); };
+    const flat = zBot - 12 - zRef;                       // the sheet: a little under the lowest passage
+    const group = new THREE.Group();
+    group.visible = false;
+    world.add(group);
+    const h = (c, r) => Hz[r * gw + c];
+    for (const [I, J] of M.tiles1) {
+      // the vertices: (n+1)^2 on the grid, its heights, which are passages, and where the height jumps
+      const c0 = I * n, r0 = J * n, N = n + 1;
+      const pos = new Float32Array(N * N * 3), uv = new Float32Array(N * N * 2), aH = new Float32Array(N * N), aV = new Float32Array(N * N);
+      let hs = 0, hn = 0;
+      for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+        const k = r * N + c, cc = Math.min(gw - 1, c0 + c), rr = Math.min(M.grid.h - 1, r0 + r), v = h(cc, rr);
+        pos.set([M.x0 + (c0 + c) * step, 0, -(M.y0 - (r0 + r) * step)], 3 * k);
+        uv.set([c / n, 1 - r / n], 2 * k);
+        aV[k] = v === NONE ? 0 : 1; aH[k] = v === NONE ? flat : v / 10 - zRef;
+        if (v !== NONE) { hs += aH[k]; hn++; }
+      }
+      const idx = [];
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const a = r * N + c, b = a + 1, d = a + N, e = d + 1; idx.push(a, d, b, b, d, e); }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.setAttribute('aH', new THREE.BufferAttribute(aH, 1)); g.setAttribute('aValid', new THREE.BufferAttribute(aV, 1));
+      g.setIndex(idx);
+      const i0 = Math.floor(I / per), j0 = Math.floor(J / per), ii = I % per, jj = J % per;
+      const off0 = new THREE.Vector2(ii / per, 1 - (jj + 1) / per);
+      const mat = new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: FS, transparent: true, side: THREE.DoubleSide,
+        uniforms: { map: { value: null }, uvOff: { value: off0.clone() }, uvSc: { value: 1 / per }, uLift: { value: 0 }, uFlat: { value: flat }, uOp: { value: 1 } } });
+      const m = new THREE.Mesh(g, mat);
+      m.frustumCulled = false; m.renderOrder = 1; m.visible = false;
+      m.userData = { I, J, off0, sharp: null, loading: false, mid: new THREE.Vector3(M.x0 + (c0 + n / 2) * step, 0, -(M.y0 - (r0 + n / 2) * step)), hMid: hn ? hs / hn : flat };
+      coarse(i0, j0).then(t => { if (t && !m.userData.sharp) { mat.uniforms.map.value = t; m.visible = true; invalidate(); } });
+      group.add(m); drawn.meshes.push(m);
+    }
+    drawn.group = group; drawn.ready = true;
+    $('drawn-row').hidden = false; $('v-plan').hidden = false;
+    // close up, each square's sharp tile (the nearest first, a few at a time; dropped again further off)
+    let busy = 0;
+    const v = new THREE.Vector3();
+    drawn.sharpen = () => {
+      if (!drawn.on) return;
+      // (to the middle of each square, at its passages' height as lifted)
+      const at = m => { v.copy(m.userData.mid); v.y = flat + (m.userData.hMid - flat) * drawn.lift; return v.applyMatrix4(world.matrixWorld); };
+      const near = drawn.meshes.map(m => [m, camera.position.distanceTo(at(m))]).sort((a, b) => a[1] - b[1]);
+      for (const [m, d] of near) {
+        const u = m.userData, mu = m.material.uniforms;
+        if (d < 260 && !u.sharp && !u.loading && busy < 4) {
+          u.loading = true; busy++;
+          load(`drawn/1/${u.I}_${u.J}.webp`).then(t => {
+            busy--; u.loading = false;
+            if (!t) return;
+            u.sharp = t; mu.map.value = t; mu.uvOff.value.set(0, 0); mu.uvSc.value = 1; m.visible = true; invalidate();
+          });
+        } else if (d > 450 && u.sharp) {
+          u.sharp.dispose(); u.sharp = null;
+          coarse(Math.floor(u.I / per), Math.floor(u.J / per)).then(t => { mu.map.value = t; mu.uvOff.value.copy(u.off0); mu.uvSc.value = 1 / per; invalidate(); });
+        }
+      }
+    };
+  })();
+}
+function setDrawn(on) {
+  drawn.on = on;
+  $('drawn').checked = on;
+  document.querySelectorAll('.drawn-x').forEach(el => { el.hidden = !on; });
+  $('drawn-credit').hidden = !on;
+  if (drawn.group) drawn.group.visible = on;
+  if (on) drawn.sharpen?.();
+  invalidate();
+}
+function setLift(v, ms = 0) {
+  $('d-lift').value = v;
+  if (!ms) { drawn.lift = drawn.liftTo = v; drawn.meshes.forEach(m => { m.material.uniforms.uLift.value = v; }); invalidate(); return; }
+  drawn.tween = { ...(drawn.tween || {}), lift: [drawn.lift, v], start: performance.now(), ms };
+  drawn.liftTo = v; invalidate();
+}
+$('drawn').onchange = e => setDrawn(e.target.checked);
+$('d-lift').oninput = e => setLift(+e.target.value);
+$('d-op').oninput = e => { drawn.meshes.forEach(m => { m.material.uniforms.uOp.value = +e.target.value; }); invalidate(); };
+// the 2D plan: the cave flattened onto the drawing (and the ground out of the way), seen from straight above
+$('v-plan').onclick = () => {
+  const d = camera.position.distanceTo(controls.target);
+  if (!drawn.plan) {
+    drawn.plan = { vs: world.scale.y, ground: groundMat.uniforms.uOpacity.value, drawn: drawn.on, lift: drawn.lift };
+    setDrawn(true);
+    setGround(0);
+    const t = controls.target.clone(); t.y *= 0.02 / world.scale.y;
+    drawn.tween = { vs: [world.scale.y, 0.02], lift: [drawn.lift, 0], start: performance.now(), ms: 1400 };
+    flyTo({ pos: t.clone().add(new THREE.Vector3(0, Math.max(150, d), 0.01)), target: t }, 1400);
+    $('v-plan').textContent = '3D';
+  } else {
+    const p = drawn.plan; drawn.plan = null;
+    const t = controls.target.clone(); t.y *= p.vs / world.scale.y;
+    drawn.tween = { vs: [world.scale.y, p.vs], lift: [drawn.lift, p.lift], start: performance.now(), ms: 1400 };
+    setGround(p.ground);
+    if (!p.drawn) setTimeout(() => { if (!drawn.plan) setDrawn(false); }, 1400);
+    const az = controls.getAzimuthalAngle(), el = 0.75, D = Math.max(150, d);
+    flyTo({ pos: t.clone().add(new THREE.Vector3(D * Math.cos(el) * Math.sin(az), D * Math.sin(el), D * Math.cos(el) * Math.cos(az))), target: t }, 1400);
+    $('v-plan').textContent = '2D plan';
+  }
+  invalidate();
+};
+// each frame: the lift and flattening as they move, and (now and then) the sharp tiles
+let drawnSharpAt = 0;
+function drawnFrame(now) {
+  const tw = drawn.tween;
+  if (tw) {
+    const t = Math.min(1, (now - tw.start) / tw.ms), e = ease(t);
+    if (tw.vs) {
+      const vs = tw.vs[0] + (tw.vs[1] - tw.vs[0]) * e, k = vs / world.scale.y;
+      world.scale.y = vs; if (!fly) controls.target.y *= k;
+    }
+    if (tw.lift) { drawn.lift = tw.lift[0] + (tw.lift[1] - tw.lift[0]) * e; drawn.meshes.forEach(m => { m.material.uniforms.uLift.value = drawn.lift; }); $('d-lift').value = drawn.lift; }
+    if (t >= 1) drawn.tween = null;
+  }
+  if (drawn.on && now - drawnSharpAt > 400) { drawnSharpAt = now; drawn.sharpen?.(); }
+  return !!drawn.tween;
+}
 // The compass is a handle too: drag it sideways to turn the model round the
 // centre of the view, up and down to tilt it, from above to below, so you
 // can look round a passage from anywhere, underground included. A click
@@ -2559,7 +2729,8 @@ function frame() {
   if (first) { first = false; progress(1); $('loading').classList.add('done'); }
   // keep going while anything is still moving: a flight, the damping after a
   // drag, the spin (or waiting to resume it), compass mode, the route's dashes
-  if (fly || moved || spinning || compassOn || (route && now < dashUntil)) invalidate();
+  const drawnMoving = drawnFrame(now);
+  if (fly || moved || spinning || compassOn || drawnMoving || (route && now < dashUntil)) invalidate();
 }
 loopReady = true;
 invalidate();

@@ -2,3 +2,6 @@
 __pycache__/
 # the built site (python3 -m tools.site); GitHub Actions builds and publishes it
 /site/
+
+# the drawn survey and anything made from it: SWCC's, private, local only
+/local/
