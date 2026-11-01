@@ -3,8 +3,9 @@
     python3 -m tools.drawn            # site/3d/drawn/ (after tools.site, from its scene)
 
 The drawing (local/drawn.png) is SWCC's, private: what this makes goes
-only into the built site (site/, not in git) and isn't kept for offline
-use. Without the drawing or its fit (tools.drawn.fit), it does nothing.
+only into the built site (site/, not in git); the page saves it all on the
+device for use with no signal. Without the drawing or its fit
+(tools.drawn.fit), it does nothing.
 
 drawn/meta.json  where the tiles and the paper's corners are, in the scene's metres
 drawn/0/I_J.webp the drawing turned north-up onto the grid, LEVEL0 m a

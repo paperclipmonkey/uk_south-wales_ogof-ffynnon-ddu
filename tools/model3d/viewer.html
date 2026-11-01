@@ -1536,6 +1536,17 @@ const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
     }
     drawn.group = group; drawn.ready = true;
     $('drawn-row').hidden = false;
+    // for use with no signal, all of it (once the service worker's in charge:
+    // it saves what's fetched), a few at a time
+    const urls = [...M.tiles0.map(([i, j]) => `drawn/0/${i}_${j}.webp`), ...M.tiles1.map(([i, j]) => `drawn/1/${i}_${j}.webp`)];
+    const keep = async () => {
+      if (keep.done || !navigator.serviceWorker?.controller || STILL) return;
+      keep.done = true;
+      const next = async () => { for (let u; (u = urls.shift());) await fetch(u, { priority: 'low' }).catch(() => {}); };
+      await Promise.all([next(), next(), next(), next()]);
+    };
+    keep();
+    navigator.serviceWorker?.addEventListener('controllerchange', keep);
     // close up, each square's sharp tile (the nearest first, a few at a time; dropped again further off)
     let busy = 0;
     drawn.sharpen = () => {

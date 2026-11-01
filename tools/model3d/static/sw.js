@@ -6,6 +6,7 @@ const VERSION = '__VERSION__';
 const FILES = __FILES__;
 const APP = `ofd-${VERSION}`;
 const TILES = 'ofd-tiles';      // satellite imagery, kept as it's seen
+const DRAWN = 'ofd-drawn';      // the drawn survey, where there is one: kept as it's seen (the page asks for all of it)
 
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
@@ -17,7 +18,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k.startsWith('ofd-') && ![APP, TILES].includes(k)) await caches.delete(k);
+    for (const k of await caches.keys()) if (k.startsWith('ofd-') && ![APP, TILES, DRAWN].includes(k)) await caches.delete(k);
     await self.clients.claim();
   })());
 });
@@ -38,6 +39,31 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.origin !== location.origin) return;
+  // the drawn survey: its meta.json from the network if there is one (a new
+  // build of it is a fresh start), the tiles saved, else fetched and saved
+  const at = url.pathname.indexOf('/drawn/');
+  if (at >= 0) {
+    e.respondWith((async () => {
+      const c = await caches.open(DRAWN);
+      if (url.pathname.endsWith('/drawn/meta.json')) {
+        let r;
+        try { r = await fetch(e.request, { cache: 'no-cache' }); } catch { return (await c.match(e.request, { ignoreSearch: true })) || Response.error(); }
+        if (!r.ok) return r;
+        const old = await c.match(e.request, { ignoreSearch: true }), text = await r.clone().text();
+        if (!old || await old.text() !== text) {
+          await caches.delete(DRAWN);
+          await (await caches.open(DRAWN)).put(e.request, new Response(text, { headers: { 'Content-Type': 'application/json' } }));
+        }
+        return r;
+      }
+      const hit = await c.match(e.request, { ignoreSearch: true });
+      if (hit) return hit;
+      const r = await fetch(e.request);
+      if (r.ok) c.put(e.request, r.clone());
+      return r;
+    })());
+    return;
+  }
   // everything else: the saved copy, ignoring ?query and #hash
   e.respondWith((async () => {
     const hit = await caches.match(e.request, { ignoreSearch: true });

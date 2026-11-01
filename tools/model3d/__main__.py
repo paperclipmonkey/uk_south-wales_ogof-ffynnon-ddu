@@ -481,7 +481,7 @@ def offline(out_dir):
     for root, dirs, names in os.walk(out_dir):
         dirs[:] = sorted(dirs)
         for n in sorted(names):
-            # (not the drawn survey, where there is one: private, and big)
+            # (not the drawn survey, where there is one: it's kept apart, as it's seen)
             if n in ('sw.js', 'preview.png', '.DS_Store') or n.endswith(('LICENSE', 'LICENSE.txt')) or os.path.relpath(root, out_dir).split(os.sep)[0] == 'drawn':
                 continue
             files.append(os.path.relpath(os.path.join(root, n), out_dir).replace(os.sep, '/'))
