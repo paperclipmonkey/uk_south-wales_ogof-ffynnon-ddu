@@ -21,7 +21,7 @@ import os
 import shutil
 import sys
 
-from tools.model3d.__main__ import build as build_3d
+from tools.model3d.__main__ import AVOID, build as build_3d
 
 OUT = 'site'
 SWCC = 'http://www.clipstone1.plus.com/survey3D.htm'
@@ -40,12 +40,12 @@ def routes(scene):
     """The ready-made routes: (from, to, length, up, down, passages)."""
     g = scene['graph']
     pos = [g['pos'][i:i + 3] for i in range(0, len(g['pos']), 3)]
-    adj, wet = [[] for _ in pos], set(g.get('wet', ()))
+    adj, wet, shun = [[] for _ in pos], set(g.get('wet', ())), set(g.get('avoid', ()))
     for k in range(0, len(g['edges']), 2):
         a, b = g['edges'][k], g['edges'][k + 1]
         if a in wet and b in wet:        # routes don't dive
             continue
-        d = math.dist(pos[a], pos[b])
+        d = math.dist(pos[a], pos[b]) * (AVOID if a in shun or b in shun else 1)   # (nor take names.json's avoid)
         adj[a].append((b, d))
         adj[b].append((a, d))
     node = {n['t']: min(range(len(pos)), key=lambda i: math.dist(pos[i], n['p'])) for n in scene['names'] if not n.get('apart')}

@@ -1797,6 +1797,10 @@ const WET = new Uint8Array(GN); for (const i of G.wet || []) WET[i] = 1;
 // unless another is much shorter
 const ONWAY = new Uint8Array(GN); for (const i of G.way || []) ONWAY[i] = 1;
 const OFFWAY = (G.way || []).length ? 1.6 : 1;
+// and keep off the passages names.json says to avoid (a leg to or from one
+// counts as 20 times as far, as AVOID in tools/model3d): taken only if
+// there's no reasonable other way
+const SHUN = new Uint8Array(GN); for (const i of G.avoid || []) SHUN[i] = 1;
 function shortest(a, b, dive = false) {
   const dist = new Float64Array(GN).fill(Infinity), prev = new Int32Array(GN).fill(-1), heap = [[0, a]];
   const push = x => { heap.push(x); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
@@ -1814,7 +1818,7 @@ function shortest(a, b, dive = false) {
     if (d > dist[u]) continue;
     if (u === b) break;
     for (const [v, c0] of adj[u]) {
-      const c = ONWAY[u] && ONWAY[v] ? c0 : c0 * OFFWAY;
+      const c = (ONWAY[u] && ONWAY[v] ? c0 : c0 * OFFWAY) * (SHUN[u] || SHUN[v] ? 20 : 1);
       if ((dive || !(WET[u] && WET[v])) && d + c < dist[v]) { dist[v] = d + c; prev[v] = u; push([d + c, v]); }
     }
   }

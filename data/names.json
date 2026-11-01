@@ -268,5 +268,9 @@
     "ofdsump4",
     "ofdsump5",
     "ofdsump6"
-  ]
+  ],
+  "avoid": {
+    "_comment": "Stations routes keep away from: a leg to or from one counts as 20 times as far, so a route takes it only if there's no reasonable other way. Each with why.",
+    "bcss32": "The drop from the top of the Corkscrew straight down to Salubrious Passage: the usual way down is round the Corkscrew (bcss16 to bcss25)."
+  }
 }

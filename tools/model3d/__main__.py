@@ -221,6 +221,7 @@ def load_names():
 
 
 PLACE_R, PLACE_DZ = 25, 15     # metres: how near a place a station takes its name
+AVOID = 20                      # names.json's avoid: a leg to or from one of its stations counts as this many times as far
 
 
 def namer(names, stations):
@@ -277,7 +278,7 @@ def place_names(stations, name, at=None):
     return out
 
 
-def graph(legs, stations, name, rel, sumps=()):
+def graph(legs, stations, name, rel, sumps=(), avoid=()):
     """The centreline as a graph for the page's routes. Stations at the same
     place are one node (the old .3d file has no equates, only shared
     positions). Each node has a station name and, where its survey has
@@ -312,8 +313,9 @@ def graph(legs, stations, name, rel, sumps=()):
         if t and passage[i] < 0:
             passage[i] = pidx[t]
     wet = sorted(i for i, n in enumerate(stn) if n.split('.')[0] in sumps)
+    shun = sorted({index[key(p)] for n, p, f in stations if n in avoid and key(p) in index})
     return {'pos': pos, 'edges': [v for e in sorted(edges) for v in e], 'stn': stn,
-            'passage': passage, 'passages': plist, 'survey': survey, 'surveys': slist, 'wet': wet}
+            'passage': passage, 'passages': plist, 'survey': survey, 'surveys': slist, 'wet': wet, 'avoid': shun}
 
 
 def ways(g, nm, at):
@@ -322,12 +324,13 @@ def ways(g, nm, at):
     place in a chain to the next. The routes keep to them where they can."""
     pos = [g['pos'][i:i + 3] for i in range(0, len(g['pos']), 3)]
     adj = [[] for _ in pos]
-    wet = set(g['wet'])
+    wet, shun = set(g['wet']), set(g.get('avoid', ()))
     e = g['edges']
     for k in range(0, len(e), 2):
         a, b = e[k], e[k + 1]
         if not (a in wet and b in wet):
-            d = math.dist(pos[a], pos[b]); adj[a].append((b, d)); adj[b].append((a, d))
+            d = math.dist(pos[a], pos[b]) * (AVOID if a in shun or b in shun else 1)
+            adj[a].append((b, d)); adj[b].append((a, d))
     station = {**nm.get('places', {}), **{t: k for k, t in nm.get('entrances', {}).items()}}
 
     def node(t):
@@ -400,7 +403,7 @@ def build(out_dir, chromium=None):
 
     nm = load_names()
     name = namer(nm, stations)
-    g = graph(legs, stations, name, rel, set(nm.get('sumps', ())))
+    g = graph(legs, stations, name, rel, set(nm.get('sumps', ())), {k for k in nm.get('avoid', {}) if not k.startswith('_')})
     g['way'] = ways(g, nm, {n: rel(p) for n, p, f in stations if n})
     names = [{'t': t, 'p': rel((x, y, z))} for t, x, y, z in place_names(stations, name, nm.get('places'))]
     # the sumps: each is a place at its dry end (where it meets the dry cave
