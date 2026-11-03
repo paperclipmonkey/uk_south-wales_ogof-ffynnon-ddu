@@ -862,6 +862,9 @@ const flying = () => fly !== null;   // (for where a parameter named fly hides i
 // from straight above, a straight line would pass over the centre and flip)
 function flyTo(v, ms = 1600) {
   invalidate();
+  // the controls' own glide (after a drag, or the spin) stopped first: left
+  // to run, it went on turning the view once the fly had landed
+  const damp = controls.enableDamping; controls.enableDamping = false; controls.update(); controls.enableDamping = damp;
   fly = { p0: camera.position.clone(), t0: controls.target.clone(), p1: v.pos, t1: v.target, start: performance.now(), ms };
   if (v.turn) {
     fly.s0 = new THREE.Spherical().setFromVector3(fly.p0.clone().sub(fly.t0));
@@ -2508,8 +2511,13 @@ $('exag').addEventListener('click', writeHash);
     if (h.get('xray') === '1') set('xray', true);
     if (h.get('names') === '0') set('names', false);
     drawn.want = h.get('plan') === '1';     // (once the drawing has loaded, where there is one)
-    // a route opens straight away
-    if (h.get('from') && h.get('to')) showRoute(h.get('from'), h.get('to'), +h.get('step') || 0);
+    // a route opens straight away (and stays in the address even if it can't
+    // be found here, as with an old saved copy of the page about to update)
+    if (h.get('from') && h.get('to')) {
+      routeHash = ['from', 'to', 'step'].filter(k => h.has(k)).map(k => `${k}=${encodeURIComponent(h.get(k))}`).join('&');
+      showRoute(h.get('from'), h.get('to'), +h.get('step') || 0);
+      writeHash();
+    }
     else writeHash();
     if (drawn.want && drawn.ready) { setDrawn(true); if (route) goStep(cur); }
   }
