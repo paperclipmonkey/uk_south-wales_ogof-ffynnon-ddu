@@ -1482,7 +1482,8 @@ $('v-side').onclick = () => drawn.on ? setDrawn(false) : flyTo(viewFrom(controls
 // cut to the drawing's own edges.
 const drawn = { on: false, ready: false, meshes: [], was: null, tween: null, lockAt: 0, az: 0 };
 const PLAN_VS = 0.001;           // the cave's vertical scale on the plan: 336 m deep to 0.3 m
-const SHEET_Y = -0.3;            // the drawing, just under the squashed cave
+const SHEET_Y = -0.3;
+const PLAN_MIN = 8;              // metres: the nearest the camera comes to the drawing            // the drawing, just under the squashed cave
 {
   const VS = `
     uniform vec2 uvOff; uniform float uvSc;
@@ -1600,7 +1601,8 @@ function setDrawn(on) {
   $('drawn-credit').hidden = !on;
   const d = Math.min(R0, Math.max(150, camera.position.distanceTo(controls.target))), MS = 1400;
   if (on) {
-    drawn.was = { vs: world.scale.y, ground: groundMat.uniforms.uOpacity.value, mouse: { ...controls.mouseButtons }, touch: { ...controls.touches } };
+    drawn.was = { vs: world.scale.y, ground: groundMat.uniforms.uOpacity.value, mouse: { ...controls.mouseButtons }, touch: { ...controls.touches }, minD: controls.minDistance };
+    controls.minDistance = PLAN_MIN;   // (close enough to read the smallest writing, and no closer: not through the paper)
     controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
     controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
     groundFlat(true);
@@ -1614,7 +1616,7 @@ function setDrawn(on) {
   } else {
     const p = drawn.was; drawn.was = null; drawn.lockAt = 0;
     controls.minPolarAngle = 0; controls.maxPolarAngle = Math.PI;
-    controls.mouseButtons = p.mouse; controls.touches = p.touch;
+    controls.mouseButtons = p.mouse; controls.touches = p.touch; controls.minDistance = p.minD;
     groundFlat(false);
     const t = controls.target.clone(); t.y = target().y * p.vs / world.scale.y;
     drawn.tween = { vs: [world.scale.y, p.vs], start: performance.now(), ms: MS };
@@ -2542,7 +2544,7 @@ const pointerRay = (x, y) => {
 canvas.addEventListener('wheel', e => {
   controls.zoomSpeed = e.ctrlKey ? Math.max(1, devicePixelRatio | 0) / Math.log(1 / 0.95) : 1;
   const d = camera.position.distanceTo(controls.target);
-  if (e.deltaY >= 0 || d > 25) return;            // zooming out, or still well back: the usual zoom
+  if (e.deltaY >= 0 || d > 25 || drawn.on) return;   // zooming out, still well back, or on the 2D plan (not through the paper): the usual zoom
   e.preventDefault(); e.stopImmediatePropagation();
   fly = null; idleSince = performance.now();
   const step = Math.min(8, Math.max(1, d * 0.2)) * Math.min(3, Math.abs(e.deltaY) / (e.ctrlKey ? 10 : 100) || 1);
