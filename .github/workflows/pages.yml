@@ -29,11 +29,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Plain Python, no packages. The LiDAR is already in lidar/, so the
-      # build fetches nothing; Chrome (on the runner) takes the preview still.
+      # The 3D view is cave-viewer's (the release pinned in requirements.txt).
+      # The LiDAR is already in lidar/, so the build fetches nothing; Chrome
+      # (on the runner) takes the preview still. There's no local/ here, so
+      # no drawn survey: it's private.
       - name: Build the site
         run: |
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          pip install -q -r requirements.txt
           python3 -m tools.site
 
       - uses: actions/upload-pages-artifact@v3

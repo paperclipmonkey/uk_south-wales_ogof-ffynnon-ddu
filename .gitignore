@@ -5,3 +5,6 @@ __pycache__/
 
 # the drawn survey and anything made from it: SWCC's, private, local only
 /local/
+
+# cave-viewer's work folder
+/build/

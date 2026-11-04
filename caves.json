@@ -1,0 +1,40 @@
+{
+  "_comment": "The 3D view and route planner (site/3d/), built by cave-viewer (https://github.com/CaveSurveying/cave-viewer): python3 -m tools.site runs it. Its options are cave-viewer's caveviewer/schema.json. The drawn survey is SWCC's, private: local/ (gitignored) holds the drawing and its fit, so only a local build that has them makes the 2D plan; never publish that build.",
+  "work": "build",
+  "caves": [
+    {
+      "id": "ofd",
+      "name": "Ogof Ffynnon Ddu",
+      "short_name": "OFD",
+      "area": "Penwyllt",
+      "path": "3d",
+      "credit": "<a href=\"http://www.clipstone1.plus.com/survey3D.htm\">OFD centreline survey</a>, &copy; South Wales Caving Club",
+      "data": {
+        "html": "Download: <a href=\"../data/OFDCPT.3d\" download>the survey (.3d)</a>"
+      },
+      "survey": {
+        "type": "survex",
+        "file": "data/OFDCPT.3d"
+      },
+      "names": {
+        "file": "data/names.json"
+      },
+      "routing": {
+        "duplicates": false,
+        "join": 0,
+        "codes_first": false
+      },
+      "terrain": {
+        "type": "wales",
+        "step": 4
+      },
+      "drawn": {
+        "type": "scan",
+        "image": "local/drawn.png",
+        "fit": "local/drawn-georef.json",
+        "credit": "Drawn survey © South Wales Caving Club / Clwb Ogofeydd Deheudir Cymru 2014. Private: not for publishing.",
+        "page_credit": "Drawn survey &copy; South Wales Caving Club 2014 (private, not for publishing)"
+      }
+    }
+  ]
+}

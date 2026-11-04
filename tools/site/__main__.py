@@ -5,12 +5,13 @@
 
 site/index.html  the landing page: what it is, ready-made routes, using it
                  underground, the data and the credits
-site/3d/         the 3D view and route planner (tools/model3d)
+site/3d/         the 3D view and route planner (cave-viewer, as caves.json configures it)
 site/data/       SWCC's survey data, as downloaded
 
 SWCC's survey is used with their permission, credited to them with a link
 back to their page. GitHub Actions builds the site and publishes it to
-GitHub Pages (.github/workflows/pages.yml). Plain Python, no packages.
+GitHub Pages (.github/workflows/pages.yml). The 3D view needs cave-viewer
+(pip install -r requirements.txt); the rest is plain Python.
 """
 import datetime
 import heapq
@@ -19,9 +20,10 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import sys
 
-from tools.model3d.__main__ import AVOID, build as build_3d
+from caveviewer.scene import AVOID
 
 OUT = 'site'
 SWCC = 'http://www.clipstone1.plus.com/survey3D.htm'
@@ -222,7 +224,8 @@ def page(scene, rts, preview):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    build_3d(os.path.join(OUT, '3d'), os.environ.get('CHROMIUM'))
+    # the 3D view, route planner and (in a local build with local/) the drawn survey: cave-viewer's
+    subprocess.run([sys.executable, '-m', 'caveviewer', 'build', 'caves.json', '--out', OUT, '--steps', 'survey,model,drawn'], check=True)
     os.makedirs(os.path.join(OUT, 'data'), exist_ok=True)
     for f, _, _ in DATA:
         shutil.copy(os.path.join('data', f), os.path.join(OUT, 'data', f))

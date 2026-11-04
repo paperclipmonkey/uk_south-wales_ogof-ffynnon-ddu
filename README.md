@@ -82,12 +82,16 @@ and from the entrances to OFD III, Crystal Canal and the OFD I sumps.
 ## Building
 
 ```bash
+pip install -r requirements.txt     # cave-viewer, the 3D view's build
 python3 -m tools.site              # writes site/
 python3 -m http.server -d site     # then open http://localhost:8000
 ```
 
-It needs only Python 3. Set `CHROMIUM` to a Chrome binary for the
-preview image. GitHub Actions builds the site on every push to `main` and
+The 3D view and route planner are built by
+[cave-viewer](https://github.com/CaveSurveying/cave-viewer), the viewer
+shared with other caves' repos, as [`caves.json`](caves.json) configures
+it; the landing page is this repo's own (`tools/site`). Set `CHROMIUM` to
+a Chrome binary for the preview image. GitHub Actions builds the site on every push to `main` and
 publishes it to GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)).
 
 ## Credits
