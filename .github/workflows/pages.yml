@@ -39,6 +39,13 @@ jobs:
           pip install -q -r requirements.txt
           python3 -m tools.site
 
+      # The drawn survey is SWCC's and private: stop if anything of it is in the site
+      - name: No drawn survey
+        run: |
+          if [ -e site/3d/drawn ] || grep -rlI "not for publishing" site; then
+            echo "::error::the built site has the drawn survey in it"; exit 1
+          fi
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

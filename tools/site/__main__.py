@@ -26,6 +26,7 @@ import sys
 from caveviewer.scene import AVOID
 
 OUT = 'site'
+LOCAL_DRAWN = 'local/drawn.json'     # the drawn survey's config: private, local only
 SWCC = 'http://www.clipstone1.plus.com/survey3D.htm'
 REPO = 'https://github.com/paperclipmonkey/uk_south-wales_ogof-ffynnon-ddu'
 DATA = [
@@ -192,14 +193,14 @@ def page(scene, rts, preview):
 
 <h2>Using it</h2>
 <div class="feat">
-  <div><h3>Turn by turn</h3><p>The shortest way through the survey between any two places, step by step: each junction from above, which way to turn, up or down, where the ways not taken lead, steep drops and the passages entered.</p></div>
+  <div><h3>Turn by turn</h3><p>A way through the survey between any two places, keeping to the usual ways where they&rsquo;re known, step by step: each junction from above, which way to turn, up or down, where the ways not taken lead, steep drops and the passages entered.</p></div>
   <div><h3>The height of the way</h3><p>A profile of the whole route, and a curtain hung from it in 3D, so the climbs and drops show from any angle.</p></div>
   <div><h3>Underground, offline</h3><p>Open it once with a signal and it's saved on the phone (the chip under the title says <i>Works offline</i>). Add it to the home screen as an app. It only draws when something changes, to save battery.</p></div>
   <div><h3>On a phone</h3><p>The route is a sheet to pull up or down. Swipe the step card to move on. Tap the compass for compass mode: the survey turns as you do. Lost? <i>I'm somewhere else</i> re-routes from where you are.</p></div>
   <div><h3>On paper</h3><p>Print the route as a card: a plan with the steps numbered, the profile, and every junction with its directions. Take it with you.</p></div>
   <div><h3>In 3D</h3><p>The cave beneath the Welsh Government's LiDAR ground and satellite imagery. Scroll on through the passages, double-click to look somewhere, drag the compass to turn and tilt.</p></div>
 </div>
-<p class="warn">The directions are worked out from the survey's centreline, with SWCC's station codes but few passage names, so treat them as a guide to the shape of the way, not a description of the passage. Never depend on a phone underground.</p>
+<p class="warn">The routes haven&rsquo;t all been checked underground: they mostly take the shortest way through the survey.</p>
 
 <h2>The data</h2>
 <table>
@@ -224,8 +225,19 @@ def page(scene, rts, preview):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    # the 3D view, route planner and (in a local build with local/) the drawn survey: cave-viewer's
-    subprocess.run([sys.executable, '-m', 'caveviewer', 'build', 'caves.json', '--out', OUT, '--steps', 'survey,model,drawn'], check=True)
+    # the 3D view and route planner: cave-viewer's. The drawn survey is private: only a local
+    # build with local/drawn.json has it, in a config of its own (caves.local.json, gitignored)
+    config = 'caves.json'
+    if os.path.exists(LOCAL_DRAWN):
+        c = json.load(open(config))
+        c['caves'][0]['drawn'] = json.load(open(LOCAL_DRAWN))
+        config = 'caves.local.json'
+        with open(config, 'w') as f:
+            json.dump(c, f, indent=2)
+        print('local build, with the drawn survey: never publish it', file=sys.stderr)
+    else:
+        shutil.rmtree(os.path.join(OUT, '3d', 'drawn'), ignore_errors=True)     # (left by a local build)
+    subprocess.run([sys.executable, '-m', 'caveviewer', 'build', config, '--out', OUT, '--steps', 'survey,model,drawn'], check=True)
     os.makedirs(os.path.join(OUT, 'data'), exist_ok=True)
     for f, _, _ in DATA:
         shutil.copy(os.path.join('data', f), os.path.join(OUT, 'data', f))

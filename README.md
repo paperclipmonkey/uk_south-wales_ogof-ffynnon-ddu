@@ -51,33 +51,42 @@ and from the entrances to OFD III, Crystal Canal and the OFD I sumps.
   curtain and posts beneath it, the step you're on and the ways not to
   take, and the names), turned to north.
 
-> The directions come from the survey's centreline: a guide to the shape
-> of the way, not a description of the passage. Never depend on a phone
-> underground.
+> The routes haven't all been checked underground: they mostly take the
+> shortest way through the survey.
 
 ## How it reads OFD
 
 - **Names.** `OFDCPT.3d` names its stations with SWCC's codes (`bcms12`,
-  `1bcws30`), not passages, so [`data/names.json`](data/names.json) holds
-  only what the data and SWCC's plan give:
-  - the **seven entrances**, by station, named and placed as in the plan's
-    title block. Four of them (Cwm Dwr II and III, Ogof y Dynion and Twll
-    Gwynt Oer) don't join the surveyed cave in this file, so they're
-    labelled but can't be routed to;
-  - the **surveys the file names**: the sumps, Deep Passage, Crystal Canal
-    and the OFD III aven;
-  - **parts of the cave by station code**: `1bc…` is OFD I, `cd…` is
-    Cwm Dwr.
-
-  So the steps say "towards OFD I" rather than naming passages. Adding
-  names (a survey, or a regular expression over station codes) makes the
-  routes much better.
+  `1bcws30`), not passages, so the names of the entrances and passages come
+  from SWCC's survey and SWCC members. Four entrances (Cwm Dwr II and III,
+  Ogof y Dynion and Twll Gwynt Oer) don't join the surveyed cave in this
+  file, so they're labelled but can't be routed to.
 - **Sumps** are marked in `names.json`. Routes never go through one if
   there's another way. Each sump is a place at its dry end, and places
   only reachable through one (Deep Passage) aren't places to go.
 - **The ground** is the Welsh Government's 1 m LiDAR (2020–22), averaged
   to 4 m and kept in [`lidar/`](lidar/). It agrees with the survey's
   entrances to within 2 m.
+
+## Where the 3D data comes from
+
+Everything underground comes from one file, **`OFDCPT.3d`**, South Wales
+Caving Club's centreline survey of the whole cave, processed by Survex.
+SWCC publishes it on [their OFD Survex page](http://www.clipstone1.plus.com/survey3D.htm),
+kept by Brian Clipstone (the page says it was updated 16 June 2022; the copy
+here was the same as the published one on 21 November 2026), and
+it's used here with SWCC's permission, given in October 2026, credited to
+them with a link back. It's in [`data/`](data/) exactly as downloaded, and
+the site offers it for download for Aven.
+
+It isn't in any of the Cave Registry's Subversion repositories, so there's
+no history to sync here. Instead, a weekly check
+([`.github/workflows/survey-check.yml`](.github/workflows/survey-check.yml))
+compares SWCC's published file with the copy here and opens an issue when
+it changes, to be checked and brought in by hand.
+
+The ground is the Welsh Government's LiDAR, and the imagery Esri's (see
+Credits). SWCC's drawn survey isn't part of this repository or the site.
 
 ## Building
 

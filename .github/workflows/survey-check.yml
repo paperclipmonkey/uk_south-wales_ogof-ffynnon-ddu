@@ -1,0 +1,35 @@
+name: Check SWCC's survey
+
+# OFDCPT.3d isn't in any Subversion repository to sync from: SWCC publish it on
+# their OFD Survex page. Every week this compares the published file with
+# data/OFDCPT.3d and opens an issue when they differ, so the new one can be
+# checked (names.json's stations, the routes) and brought in by hand.
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Compare with SWCC's published file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: http://www.clipstone1.plus.com/OFDCPT.3d
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/OFDCPT.3d" "$URL"
+          if cmp -s "$RUNNER_TEMP/OFDCPT.3d" data/OFDCPT.3d; then
+            echo "The same as SWCC's published file."; exit 0
+          fi
+          title="SWCC's OFDCPT.3d has changed"
+          if [ -n "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
+            echo "Changed, and there's already an open issue."; exit 0
+          fi
+          gh issue create --title "$title" --body "The file at $URL is no longer the same as \`data/OFDCPT.3d\` ($(stat -c %s data/OFDCPT.3d) bytes here, $(stat -c %s "$RUNNER_TEMP/OFDCPT.3d") bytes published, checked $(date -u +%F)). Download it, check that names.json's stations are still there and the routes still make sense, then replace \`data/OFDCPT.3d\`."
