@@ -28,6 +28,7 @@ from caveviewer.scene import AVOID
 OUT = 'site'
 LOCAL_DRAWN = 'local/drawn.json'     # the drawn survey's config: private, local only
 SWCC = 'http://www.clipstone1.plus.com/survey3D.htm'
+ACCESS = 'https://www.swcc.org.uk/joomla-swcc/caving/local-caves-access/2-uncategorised/79-access-to-ofd'
 REPO = 'https://github.com/paperclipmonkey/uk_south-wales_ogof-ffynnon-ddu'
 DATA = [
     ('OFDCPT.3d', 'The whole cave, processed by Survex', "Survex 3D file: SWCC's centreline survey of the cave, with sump and date information, as downloaded. Open it in Aven. The 3D view and the routes are made from it."),
@@ -184,6 +185,7 @@ def page(scene, rts, preview):
 {hero}
 <a class="open" href="3d/">Open the 3D view and route planner &rarr;</a>
 <a class="open alt" href="data/OFDCPT.3d" download>The survey <span>.3d for Aven, {sizes['OFDCPT.3d'] / 1e3:.0f} kB</span></a>
+<p class="warn"><b>Access.</b> OFD needs a permit, and its keys come from SWCC. This site shows the survey, not the access arrangements: they change, and SWCC keep them up to date. Before a trip, see <a href="{ACCESS}">SWCC&rsquo;s Access to OFD page</a>.</p>
 
 <h2>Through trips and routes from the entrances</h2>
 <div class="grid">

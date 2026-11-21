@@ -23,6 +23,11 @@ used with their permission.
 | **62.3 km** surveyed | **336 m** deep |
 | **Seven entrances**, three joined to the surveyed cave | Top Entrance, Cwm Dwr and OFD I |
 
+**Access:** OFD needs a permit, and its keys come from South Wales Caving
+Club. The arrangements change, so they aren't given here: see
+[SWCC's Access to OFD page](https://www.swcc.org.uk/joomla-swcc/caving/local-caves-access/2-uncategorised/79-access-to-ofd).
+Every page links there.
+
 ## The route planner
 
 [![A step of the through trip from Top Entrance to OFD I: the way on in cyan, the ways not to take in red, the junction from above on the step card.](images/route.jpg)](https://paperclipmonkey.github.io/uk_south-wales_ogof-ffynnon-ddu/3d/#from=Top%20Entrance&to=OFD%20I%20Entrance&step=4)

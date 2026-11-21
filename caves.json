@@ -10,6 +10,10 @@
       "notice": "The routes haven&rsquo;t all been checked underground: they mostly take the shortest way through the survey.",
       "path": "3d",
       "credit": "<a href=\"http://www.clipstone1.plus.com/survey3D.htm\">OFD centreline survey</a>, &copy; South Wales Caving Club",
+      "access": {
+        "url": "https://www.swcc.org.uk/joomla-swcc/caving/local-caves-access/2-uncategorised/79-access-to-ofd",
+        "label": "SWCC's Access to OFD page (permits, keys and the entry rules)"
+      },
       "data": {
         "html": "Download: <a href=\"../data/OFDCPT.3d\" download>the survey (.3d)</a>"
       },
