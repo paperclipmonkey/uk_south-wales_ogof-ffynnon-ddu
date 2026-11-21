@@ -76,18 +76,19 @@ and from the entrances to OFD III, Crystal Canal and the OFD I sumps.
 ## Where the 3D data comes from
 
 Everything underground comes from one file, **`OFDCPT.3d`**, South Wales
-Caving Club's centreline survey of the whole cave, processed by Survex.
-SWCC publishes it on [their OFD Survex page](http://www.clipstone1.plus.com/survey3D.htm),
-kept by Brian Clipstone (the page says it was updated 16 June 2022; the copy
-here was the same as the published one on 21 November 2026), and
-it's used here with SWCC's permission, given in October 2026, credited to
-them with a link back. It's in [`data/`](data/) exactly as downloaded, and
-the site offers it for download for Aven.
+Caving Club's centreline survey of the whole cave, processed by Survex. It's
+published on [Brian Clipstone's OFD Survex page](http://www.clipstone1.plus.com/survey3D.htm),
+his own site rather than SWCC's official one, [swcc.org.uk](https://www.swcc.org.uk/).
+The page says it was updated 16 June 2022, and the copy here was the same
+as the published one on 21 November 2026. It's used with SWCC's permission,
+given in October 2026, credited to them with a link back. It's in
+[`data/`](data/) exactly as downloaded, and the site offers it for
+download for Aven.
 
 It isn't in any of the Cave Registry's Subversion repositories, so there's
 no history to sync here. Instead, a weekly check
 ([`.github/workflows/survey-check.yml`](.github/workflows/survey-check.yml))
-compares SWCC's published file with the copy here and opens an issue when
+compares the published file with the copy here and opens an issue when
 it changes, to be checked and brought in by hand.
 
 The ground is the Welsh Government's LiDAR, and the imagery Esri's (see

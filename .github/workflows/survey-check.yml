@@ -1,7 +1,7 @@
 name: Check SWCC's survey
 
-# OFDCPT.3d isn't in any Subversion repository to sync from: SWCC publish it on
-# their OFD Survex page. Every week this compares the published file with
+# OFDCPT.3d isn't in any Subversion repository to sync from: it's published on
+# Brian Clipstone's OFD Survex page (his own site, not swcc.org.uk). Every week this compares the published file with
 # data/OFDCPT.3d and opens an issue when they differ, so the new one can be
 # checked (names.json's stations, the routes) and brought in by hand.
 on:

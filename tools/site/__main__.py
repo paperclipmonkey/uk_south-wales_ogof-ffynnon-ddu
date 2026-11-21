@@ -27,7 +27,7 @@ from caveviewer.scene import AVOID
 
 OUT = 'site'
 LOCAL_DRAWN = 'local/drawn.json'     # the drawn survey's config: private, local only
-SWCC = 'http://www.clipstone1.plus.com/survey3D.htm'
+SWCC = 'http://www.clipstone1.plus.com/survey3D.htm'     # (Brian Clipstone's site, not SWCC's own)
 ACCESS = 'https://www.swcc.org.uk/joomla-swcc/caving/local-caves-access/2-uncategorised/79-access-to-ofd'
 REPO = 'https://github.com/paperclipmonkey/uk_south-wales_ogof-ffynnon-ddu'
 DATA = [
@@ -209,7 +209,7 @@ def page(scene, rts, preview):
 <tr><th>File</th><th>What</th><th></th><th>Size</th></tr>
 {data_rows}
 </table>
-<p class="sub" style="margin-top:12px">From <a href="{SWCC}">South Wales Caving Club's OFD Survex page</a>, used with their permission. The survey is SWCC's copyright; the code that makes this site is on <a href="{REPO}">GitHub</a>.</p>
+<p class="sub" style="margin-top:12px">From <a href="{SWCC}">Brian Clipstone's OFD Survex page</a>, used with South Wales Caving Club's permission. The survey is SWCC's copyright; the code that makes this site is on <a href="{REPO}">GitHub</a>.</p>
 
 <h2>Credits</h2>
 <ul class="credits">
