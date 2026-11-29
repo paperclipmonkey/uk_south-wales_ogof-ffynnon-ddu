@@ -32,7 +32,30 @@
       "terrain": {
         "type": "wales",
         "step": 4
-      }
+      },
+      "media": [
+        {
+          "kind": "photo",
+          "at": "OFD I Entrance",
+          "file": "media/entrance-ogof-ffynnon-ddu-1.jpg",
+          "title": "OFD I Entrance",
+          "caption": "Photo: Mikey Waterworth, CC BY-SA, from Subterra (subterra.world)"
+        },
+        {
+          "kind": "photo",
+          "at": "Top Entrance",
+          "file": "media/entrance-ogof-ffynnon-ddu-2.jpg",
+          "title": "Top Entrance",
+          "caption": "Photo: Mikey Waterworth, CC BY-SA, from Subterra (subterra.world)"
+        },
+        {
+          "kind": "photo",
+          "at": "Cwm Dwr Entrance",
+          "file": "media/entrance-cwm-dwr.jpg",
+          "title": "Cwm Dwr Entrance",
+          "caption": "Photo: Mikey Waterworth, CC BY-SA, from Subterra (subterra.world)"
+        }
+      ]
     }
   ]
 }
