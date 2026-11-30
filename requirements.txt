@@ -1,2 +1,2 @@
 # cave-viewer builds the 3D view and route planner (tools/site runs it), pinned to a release
-cave-viewer @ git+https://github.com/CaveSurveying/cave-viewer@v0.8.2
+cave-viewer @ git+https://github.com/CaveSurveying/cave-viewer@v0.8.3
