@@ -7,7 +7,8 @@
       "name": "Ogof Ffynnon Ddu",
       "short_name": "OFD",
       "area": "Penwyllt",
-      "notice": "The routes haven&rsquo;t all been checked underground: they mostly take the shortest way through the survey.",
+      "notice": "The routes haven&rsquo;t all been checked underground: they mostly take the shortest way through the survey. <b>Cave with people who know the way</b>: <a href=\"https://newtocaving.com/\">New to Caving</a> will help you find a club. And <b>always leave a callout</b>: tell someone on the surface where you&rsquo;re going and when you&rsquo;ll be out, and if you&rsquo;re not back, to call 999, ask for the police, then cave rescue.",
+      "notice_short": "&#9888; Not a guide for a trip. Cave with a club, and leave a callout.",
       "path": "3d",
       "credit": "<a href=\"http://www.clipstone1.plus.com/survey3D.htm\">OFD centreline survey</a>, &copy; South Wales Caving Club",
       "access": {
